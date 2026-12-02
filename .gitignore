@@ -21,6 +21,7 @@ next-env.d.ts
 # Prisma
 prisma/*.db
 prisma/*.db-journal
+/src/generated/prisma/
 
 # Runtime / uploads (private user data — never commit)
 /uploads/

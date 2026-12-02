@@ -4,7 +4,7 @@ import { fmtCalendarDateID, zonedPeriod } from "@/lib/dates";
 import { fmtNum, fmtUSDdelta } from "@/lib/money";
 import { localDateKey, reviewPeriodLabel } from "@/lib/review-period";
 import { prisma } from "@/server/db";
-import type { Prisma } from "@prisma/client";
+import type { Prisma } from "@/generated/prisma/client";
 import { weeklySummary } from "./ledger";
 import {
   answerTelegramCallback, pairTelegramChat, sendTelegramText, TELEGRAM_MENU_START,

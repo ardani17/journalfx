@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import type { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api";
 import { addUTCDays } from "@/lib/dates";
 import type { CreateActivity, TaskReflection, UpdateActivity } from "@/lib/validation/tasks";

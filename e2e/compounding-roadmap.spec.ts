@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
-import { PrismaClient } from "@prisma/client";
+import { createPrismaClient } from "../prisma/client";
 import { SESSION_COOKIE, signSession } from "../src/lib/session";
 import { describeProjection } from "../src/lib/finance/compounding";
 import { zonedPeriod } from "../src/lib/dates";
 import { monteCarloEquityStorageKey } from "../src/lib/finance/trading-capital";
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 test.afterAll(() => prisma.$disconnect());
 
 async function planningFixture() {

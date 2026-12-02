@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type BrowserContext } from "@playwright/test";
-import { PrismaClient } from "@prisma/client";
+import { createPrismaClient } from "../prisma/client";
 import { SESSION_COOKIE, signSession } from "../src/lib/session";
 import { requireLocalTestDatabase } from "./test-database";
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 test.beforeAll(requireLocalTestDatabase);
 test.afterAll(() => prisma.$disconnect());
 

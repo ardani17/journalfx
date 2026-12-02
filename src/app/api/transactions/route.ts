@@ -6,7 +6,7 @@ import {
 } from "@/server/services/ledger";
 import { createTransactionSchema, listTransactionsQuery } from "@/lib/validation/ledger";
 import { handleRouteError, ok, parseBody, ApiError } from "@/lib/api";
-import type { LedgerEntryType } from "@prisma/client";
+import type { LedgerEntryType } from "@/generated/prisma/client";
 
 export async function GET(req: Request) {
   try {

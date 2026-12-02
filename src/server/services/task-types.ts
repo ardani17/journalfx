@@ -1,4 +1,4 @@
-import { Prisma, type DailyActivityKind } from "@prisma/client";
+import { Prisma, type DailyActivityKind } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api";
 import { prisma } from "@/server/db";
 

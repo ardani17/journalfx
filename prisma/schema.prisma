@@ -4,12 +4,13 @@
 // All timestamps UTC. All user-owned rows carry userId; ownership enforced in services.
 
 generator client {
-  provider = "prisma-client-js"
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  importFileExtension = "ts"
 }
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
 }
 
 // ─────────────────────────────── Identity ───────────────────────────────

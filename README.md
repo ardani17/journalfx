@@ -27,7 +27,7 @@ Setiap pengguna masuk dengan Google dan mendapat ruang kerja privat. Dashboard m
 
 ## Menjalankan secara lokal
 
-Gunakan Node.js 22 seperti yang digunakan CI, npm, serta Docker dengan Compose. Siapkan kredensial Google OAuth dan Cloudflare Turnstile untuk mencoba login.
+Gunakan Node.js 22.13 atau yang lebih baru dalam seri 22 seperti yang digunakan CI, npm, serta Docker dengan Compose. Siapkan kredensial Google OAuth dan Cloudflare Turnstile untuk mencoba login.
 
 Jalankan dari direktori repositori. Jika belum memiliki `.env`, salin templatnya dengan `Copy-Item .env.example .env` di PowerShell atau `cp .env.example .env` di Bash.
 

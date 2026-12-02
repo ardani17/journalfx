@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import type { AttachmentKind, ExecutionKind, TradeDirection, TradeStatus } from "@prisma/client";
+import type { AttachmentKind, ExecutionKind, TradeDirection, TradeStatus } from "@/generated/prisma/browser";
 import { Camera, Check, Plus, Trash2, Undo2 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";

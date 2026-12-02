@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
-import { PrismaClient } from "@prisma/client";
+import { createPrismaClient } from "../prisma/client";
 import { SESSION_COOKIE, signSession } from "../src/lib/session";
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 test.afterAll(() => prisma.$disconnect());
 
 for (const viewport of [

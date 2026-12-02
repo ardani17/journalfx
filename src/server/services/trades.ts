@@ -1,4 +1,4 @@
-import { Prisma, type Trade } from "@prisma/client";
+import { Prisma, type Trade } from "@/generated/prisma/client";
 import { prisma } from "@/server/db";
 import { ApiError } from "@/lib/api";
 import { audit } from "@/server/audit";

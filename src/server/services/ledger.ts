@@ -1,5 +1,5 @@
 import { userTimezone } from "./time";
-import { Prisma, type LedgerEntryType } from "@prisma/client";
+import { Prisma, type LedgerEntryType } from "@/generated/prisma/client";
 import { prisma } from "@/server/db";
 import { ApiError } from "@/lib/api";
 import { audit } from "@/server/audit";

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { PrismaClient, type Prisma } from "@prisma/client";
+import type { Prisma } from "../src/generated/prisma/client";
+import { createPrismaClient } from "./client";
 import { APP_NAME } from "@/lib/brand";
 import { zonedPeriod } from "@/lib/dates";
 import { actualR, closePnl, deriveStatus, initialRiskUsd, plannedRR } from "@/lib/finance/trades";
@@ -220,7 +221,7 @@ async function main() {
     throw new Error(message);
   }
 
-  const prisma = new PrismaClient();
+  const prisma = createPrismaClient();
   try {
     const result = await prisma.$transaction(seedDemo, { timeout: 30_000 });
     console.log(result);

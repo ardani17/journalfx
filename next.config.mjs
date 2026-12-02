@@ -27,6 +27,7 @@ const securityHeaders = [
 
 const nextConfig = {
   agentRules: false,
+  experimental: { agentUpgrade: false },
   reactStrictMode: true,
   poweredByHeader: false,
   async headers() {

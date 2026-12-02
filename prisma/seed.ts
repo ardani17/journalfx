@@ -1,7 +1,7 @@
-import { PrismaClient } from "@prisma/client";
+import { createPrismaClient } from "./client";
 import { seedInstruments } from "./seed-instruments";
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 seedInstruments(prisma)
   .then((count) => console.log(`Seeded ${count} instruments.`))

@@ -9,7 +9,8 @@ indexed relation to their owner-scoped parent (for example, `DailyActivity.daily
 ```bash
 docker compose up -d postgres   # postgres:16-alpine on localhost:5432
 cp .env.example .env            # DATABASE_URL=postgresql://mdtp:mdtp@localhost:5432/mdtp
-npx prisma migrate dev          # create/apply migrations while developing
+npm run db:migrate              # create/apply migrations and generate the Prisma client
+npm run db:seed:reference       # seed reference data explicitly
 npx prisma studio               # inspect data
 ```
 
@@ -17,7 +18,7 @@ npx prisma studio               # inspect data
 
 | Env | Migrate command | Notes |
 | --- | --- | --- |
-| dev | `npx prisma migrate dev` | generates client + migrations |
+| dev | `npm run db:migrate` | applies migrations and generates the client |
 | staging/prod | `npx prisma migrate deploy` | applies committed migrations only |
 
 Migration policy:

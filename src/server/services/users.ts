@@ -1,4 +1,4 @@
-import { BucketKind } from "@prisma/client";
+import { BucketKind } from "@/generated/prisma/client";
 import { prisma } from "@/server/db";
 import { audit } from "@/server/audit";
 import { fmtUSD0 } from "@/lib/money";

@@ -1,4 +1,4 @@
-import type { CompoundingScenario, Prisma } from "@prisma/client";
+import type { CompoundingScenario, Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api";
 import { ledgerMilestones, projectedMilestones, roadmapAmounts } from "@/lib/finance/roadmap";
 import { D, tradingAmountToUsd, type Decimal } from "@/lib/money";
