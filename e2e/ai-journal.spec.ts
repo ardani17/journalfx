@@ -5,7 +5,6 @@ import { expect, test, type Page } from "@playwright/test";
 import { createPrismaClient } from "../prisma/client";
 import { AI_JOURNAL_PROVIDER_TIMEOUT_MS } from "../src/lib/ai-journal";
 import { SESSION_COOKIE, signSession } from "../src/lib/session";
-import { requireLocalTestDatabase } from "./test-database";
 
 const mode = process.env.AI_JOURNAL_E2E_MODE ?? "mock";
 const liveResponseTimeout = AI_JOURNAL_PROVIDER_TIMEOUT_MS + 15_000;
@@ -19,7 +18,6 @@ let longReport = false;
 const seenExports: { metrics: { netPnlUsd: string }; coverage: { withJournal: number } }[] = [];
 
 test.beforeAll(async () => {
-  requireLocalTestDatabase();
   if (mode !== "mock") return;
 
   const server = createServer(async (request, response) => {

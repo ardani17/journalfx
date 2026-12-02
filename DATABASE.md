@@ -7,8 +7,9 @@ indexed relation to their owner-scoped parent (for example, `DailyActivity.daily
 ## Local development
 
 ```bash
-docker compose up -d postgres   # postgres:16-alpine on localhost:5432
-cp .env.example .env            # DATABASE_URL=postgresql://mdtp:mdtp@localhost:5432/mdtp
+docker compose up -d postgres   # postgres:16-alpine on 127.0.0.1:5433
+cp .env.example .env
+docker compose exec -T postgres createdb -U mdtp horizon_journal_google_local  # once per new database
 npm run db:migrate              # create/apply migrations and generate the Prisma client
 npm run db:seed:reference       # seed reference data explicitly
 npx prisma studio               # inspect data

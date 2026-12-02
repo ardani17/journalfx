@@ -54,7 +54,7 @@ Buka [http://localhost:3000](http://localhost:3000). Login pertama membuat jurna
 
 | Variabel | Fungsi |
 | --- | --- |
-| `DATABASE_URL` | Koneksi PostgreSQL. Stack produksi Compose membentuk URL dari `POSTGRES_USER`, `POSTGRES_PASSWORD`, dan `POSTGRES_DB`. |
+| `DATABASE_URL` | Koneksi PostgreSQL. Stack produksi Compose membentuk URL dari `POSTGRES_USER`, `POSTGRES_PASSWORD`, dan `POSTGRES_DB` untuk jaringan internalnya. Koneksi aplikasi ke PostgreSQL eksternal memakai TLS dengan verifikasi sertifikat secara default. Untuk CA privat, konfigurasi kepercayaan sertifikat di lingkungan aplikasi. |
 | `APP_ORIGIN` | Origin yang dipakai browser, misalnya `http://localhost:3000` saat pengembangan. Gunakan origin HTTPS tanpa path di produksi. |
 | `AUTH_SECRET` | Rahasia penandatanganan sesi dengan minimal 32 karakter. Gunakan nilai berbeda di setiap lingkungan. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Kredensial client OAuth untuk login Google. |
@@ -126,6 +126,7 @@ $env:DATABASE_URL = 'postgresql://mdtp:mdtp@127.0.0.1:5433/horizon_journal_googl
 $env:APP_ORIGIN = 'http://localhost:3210'
 $env:AUTH_SECRET = node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"
 npm run db:deploy
+npx prisma generate
 npm run db:seed:demo
 npx playwright install chromium
 npm run e2e

@@ -3,11 +3,9 @@ import { expect, test, type Page } from "@playwright/test";
 import type { Prisma } from "../src/generated/prisma/client";
 import { createPrismaClient } from "../prisma/client";
 import { SESSION_COOKIE, signSession } from "../src/lib/session";
-import { requireLocalTestDatabase } from "./test-database";
 
 const prisma = createPrismaClient();
 
-test.beforeAll(requireLocalTestDatabase);
 test.afterAll(() => prisma.$disconnect());
 
 async function withJournal(page: Page, baseURL: string, run: (userId: string) => Promise<void>) {
