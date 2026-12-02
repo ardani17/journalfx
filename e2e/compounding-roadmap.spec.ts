@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { PrismaClient } from "@prisma/client";
 import { SESSION_COOKIE, signSession } from "../src/lib/session";
@@ -75,26 +76,27 @@ test("estimates capital from the active budget and prefills Monte Carlo", async 
     await expect(page.getByText("Rp100.000.000", { exact: false })).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath("capital-estimate-desktop.png") });
     const jump = page.getByRole("link", { name: "Uji di Monte Carlo" });
+    const goal = page.getByRole("region", { name: "Simulasi target dan risiko" });
+    const equity = goal.getByLabel("Modal awal (USD)", { exact: true });
     const href = await jump.getAttribute("href", { timeout: 3000 }).catch(() => null);
     const storageKey = monteCarloEquityStorageKey(owner!.id);
     if (href) {
       expect(href).toBe("/simulator#monte-carlo");
       await jump.click();
-      await expect(page.getByLabel("Modal awal (USD)", { exact: true })).not.toHaveValue("200");
+      await expect(equity).not.toHaveValue("200");
     } else {
       await expect(page.getByText("Kurs USD diperlukan untuk mengisi modal awal Monte Carlo.")).toBeVisible();
       await page.evaluate(([key, amount]) => sessionStorage.setItem(key!, amount!), [storageKey, "6250.25"]);
       await page.goto("/simulator#monte-carlo");
-      await expect(page.getByLabel("Modal awal (USD)", { exact: true })).toHaveValue("6.250,25");
+      await expect(equity).toHaveValue("6.250,25");
     }
     await expect(page).toHaveURL(/\/simulator#monte-carlo$/);
-    const equity = page.getByLabel("Modal awal (USD)", { exact: true });
     const transferred = await equity.inputValue();
-    await page.getByRole("button", { name: "Acak ulang" }).click();
+    await goal.getByRole("button", { name: "Simulasi ulang" }).click();
     await expect(equity).toHaveValue(transferred);
     expect(await page.evaluate((key) => sessionStorage.getItem(key), storageKey)).toBeNull();
     if (href) {
-      const estimate = page.locator("#exploration-capital-idr");
+      const estimate = page.locator("#goal-capital-fx");
       await expect(estimate).toHaveText(/^≈ Rp [\d.]+$/);
       await equity.fill("1.250,75");
       await expect(estimate).toHaveText(/^≈ Rp [\d.]+$/);
@@ -106,18 +108,18 @@ test("estimates capital from the active budget and prefills Monte Carlo", async 
       await equity.fill("tidak valid");
       await expect(estimate).toHaveCount(0);
       await equity.fill(transferred);
-      await page.getByText("Penarikan & biaya", { exact: true }).click();
-      await expect(page.getByLabel("Biaya per trade (USD)", { exact: true })).toHaveAccessibleDescription("≈ Rp 0");
-      const withdrawalMode = page.getByLabel("Mode penarikan per trade");
-      await expect(page.getByLabel("Nominal ditarik (USD)", { exact: true })).toHaveCount(0);
+      await goal.getByLabel("Tipe biaya").selectOption("FIXED");
+      await expect(goal.getByLabel("Biaya per trade (USD)", { exact: true })).toHaveAccessibleDescription("≈ Rp 0");
+      const withdrawalMode = goal.getByLabel("Jenis penarikan");
+      await expect(goal.getByLabel("Nominal WD tetap (USD)", { exact: true })).toHaveCount(0);
       await withdrawalMode.selectOption("FIXED");
-      await expect(page.getByLabel("Nominal ditarik (USD)", { exact: true })).toHaveAccessibleDescription("≈ Rp 0");
-      await withdrawalMode.selectOption("NONE");
-      await expect(page.locator("#exploration-withdrawalAmount-idr")).toHaveCount(0);
+      await expect(goal.getByLabel("Nominal WD tetap (USD)", { exact: true })).toHaveAccessibleDescription("≈ Rp 0");
+      await goal.getByLabel("Jadwal penarikan").selectOption("NONE");
+      await expect(page.locator("#goal-withdrawalAmount-fx")).toHaveCount(0);
     }
     await page.reload();
     await expect(equity).toHaveValue("200");
-    await expect(page.getByRole("heading", { name: "Peluang menyentuh target" })).toBeVisible();
+    await expect(goal.getByRole("heading", { name: "Konfigurasi simulasi" })).toBeVisible();
   } finally {
     await prisma.exchangeRate.deleteMany({ where: { id: rateId } });
     await prisma.user.deleteMany({ where: { id: { in: [owner.id, other.id] } } });
@@ -131,7 +133,76 @@ for (const viewport of [
   test.describe(viewport.name, () => {
     test.use({ isMobile: viewport.name === "mobile", hasTouch: viewport.name === "mobile" });
 
-    test("explores a single trade horizon across the three chart scales", async ({ page, baseURL }) => {
+    test("uses the target simulator controls, chart, history, and CSV", async ({ page, baseURL }, testInfo) => {
+      const { owner, other } = await planningFixture();
+      try {
+        await page.setViewportSize({ width: viewport.width, height: viewport.height });
+        await page.context().addCookies([{
+          url: baseURL!, name: SESSION_COOKIE, httpOnly: true,
+          value: await signSession({ sub: owner.id, email: owner.email, name: owner.name }),
+        }]);
+        await page.goto("/simulator");
+        const goal = page.getByRole("region", { name: "Simulasi target dan risiko" });
+        await expect(goal.getByRole("heading", { name: /Proyeksi ekuitas/ })).toBeVisible();
+        const ratioHelp = goal.locator("summary").filter({ hasText: "untuk Rasio imbal hasil terhadap risiko" });
+        const frequencyHelp = goal.locator("summary").filter({ hasText: "untuk Trade per hari" });
+        const ratioExample = goal.getByText(/Isi 2 untuk rasio 1:2/);
+        const frequencyExample = goal.getByText(/30 trade setara 10 hari trading/);
+        await expect(goal.locator("details[open]")).toHaveCount(0);
+        await expect(ratioHelp.getByText("Lihat penjelasan", { exact: true })).toBeVisible();
+        await expect(ratioExample).toBeHidden();
+        await ratioHelp.press("Enter");
+        await expect(ratioExample).toBeVisible();
+        await expect(ratioHelp.getByText("Sembunyikan penjelasan", { exact: true })).toBeVisible();
+        await expect(frequencyExample).toBeHidden();
+        await frequencyHelp.click();
+        await expect(frequencyExample).toBeVisible();
+        await ratioHelp.click();
+        await expect(ratioExample).toBeHidden();
+        await expect(frequencyExample).toBeVisible();
+        await frequencyHelp.click();
+
+        const capital = goal.getByLabel("Modal awal (USD)", { exact: true });
+        await expect(capital).toHaveValue("200");
+        await goal.getByRole("button", { name: /Konservatif/ }).click();
+        await expect(capital).toHaveValue("500");
+        await goal.getByRole("button", { name: "IDR (Rp)", exact: true }).click();
+        await goal.getByLabel("Kurs 1 USD ke IDR").fill("16.000");
+        await goal.getByLabel("Kurs 1 USD ke IDR").press("Enter");
+        await expect(goal.getByLabel("Modal awal (IDR)")).toHaveValue("8.000.000");
+        await goal.getByRole("button", { name: "USD ($)", exact: true }).click();
+        await expect(capital).toHaveValue("500");
+        await goal.getByRole("button", { name: /Crypto/ }).click();
+        await expect(goal.getByRole("button", { name: /Crypto/ })).toHaveAttribute("aria-pressed", "true");
+        await goal.getByLabel("Target saldo (USD)").fill("700");
+        await goal.getByLabel("Win rate (%)", { exact: true }).fill("100");
+        await goal.getByLabel("Jadwal penarikan").selectOption("DAILY");
+        await goal.getByLabel("Saldo minimum untuk WD (USD)").fill("0");
+        await expect(goal.getByRole("heading", { name: /Target .* tercapai pada trade/ })).toBeVisible();
+        await expect(goal.getByText("150/150 jalur · Ruin 0,0%")).toBeVisible();
+
+        await goal.getByRole("button", { name: "WD", exact: true }).click();
+        await expect(goal.getByRole("table", { name: "Riwayat per trade" }).getByRole("cell", { name: /^#2\s*Bln 1$/ })).toBeVisible();
+        await goal.getByRole("searchbox", { name: "Cari nomor trade" }).fill("99999");
+        await expect(goal.getByText("Tidak ada hasil yang cocok.")).toBeVisible();
+        await goal.getByRole("button", { name: "Rekap Bulanan" }).click();
+        await expect(goal.getByRole("table", { name: "Rekap bulanan" })).toBeVisible();
+        const downloadEvent = page.waitForEvent("download");
+        await goal.getByRole("button", { name: "Ekspor semua trade ke CSV" }).click();
+        const download = await downloadEvent;
+        expect(download.suggestedFilename()).toBe("simulasi-compounding-usd.csv");
+        const csv = await readFile(await download.path(), "utf8");
+        expect(csv).toContain("Akumulasi WD");
+        expect(csv).toMatch(/\r\n2,1,1,WIN,.*?,USD/);
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await page.screenshot({ path: testInfo.outputPath("goal-compounding.png"), fullPage: true });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+      } finally {
+        await prisma.user.deleteMany({ where: { id: { in: [owner.id, other.id] } } });
+      }
+    });
+
+    test("shows only the target simulator and redirects legacy links", async ({ page, baseURL }) => {
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
       const { owner, other, saved } = await planningFixture();
       try {
@@ -143,7 +214,8 @@ for (const viewport of [
         const heading = page.getByRole("heading", { name: "Simulasi Compounding", exact: true });
         await expect(heading).toBeVisible();
         await expect(page).toHaveTitle(/Simulasi Compounding · Horizon Journal/);
-        await expect(page.getByRole("navigation", { name: "Mode simulator" })).toHaveCount(0);
+        await expect(page.getByText("Eksplorasi win/loss", { exact: true })).toHaveCount(0);
+        await expect(page.getByText("Rencana tersimpan dan Monte Carlo lanjutan", { exact: true })).toHaveCount(0);
         const navigation = viewport.name === "mobile" ? "Navigasi bawah" : "Navigasi utama";
         const navLabel = viewport.name === "mobile" ? "Compounding" : "Simulasi Compounding";
         await expect(page.getByRole("navigation", { name: navigation }).getByRole("link", { name: navLabel, exact: true }))
@@ -154,97 +226,9 @@ for (const viewport of [
           await expect(page).toHaveURL(/\/simulator$/);
           await expect(heading).toBeVisible();
         }
-        await page.getByText("Rencana tersimpan dan Monte Carlo lanjutan", { exact: true }).click();
-        await expect(page.getByRole("button", { name: "Coba contoh US$200", exact: true })).toBeVisible();
-        await page.getByRole("link", { name: "Buka Skenario lama" }).click();
-        await expect(page).toHaveURL(new RegExp(`/simulator\\?scenarioId=${saved.id}#rencana-tersimpan$`));
-        await expect(page.getByText("Estimasi Pencapaian", { exact: true })).toBeVisible();
-        await page.reload();
-        await expect(page.getByText("Estimasi Pencapaian", { exact: true })).toBeVisible();
-        await page.goto("/simulator");
-        const trades = page.getByLabel("Jumlah trade", { exact: true });
-        const frequency = page.getByLabel("Trade per hari", { exact: true });
-        await expect(trades).toHaveCount(1);
-        await expect(frequency).toHaveValue("1");
-        await trades.fill("1,5");
-        await expect(trades).toHaveAttribute("aria-invalid", "true");
-        await expect(page.getByRole("alert").filter({ hasText: "bilangan bulat" })).toBeVisible();
-        await trades.fill("101");
-        await expect(page.getByRole("img", { name: /Siklus 21/ })).toBeVisible();
-        const axis = page.getByRole("group", { name: "Sumbu grafik" });
-        await axis.getByRole("button", { name: "Hari", exact: true }).click();
-        await expect(page.getByRole("img", { name: /Hari 101/ })).toBeVisible();
-        await axis.getByRole("button", { name: "Tanggal", exact: true }).click();
-        const date = page.getByLabel("Tanggal awal grafik");
-        await date.fill("2026-12-20");
-        await expect(page.getByRole("img", { name: /20 Des 26 hingga 30 Mar 27/ })).toBeVisible();
-        await expect(trades).toHaveValue("101");
-
-        await page.getByRole("button", { name: "Lihat jalur win/loss" }).click();
-        const path = page.getByRole("dialog", { name: "Contoh jalur win/loss" });
-        await expect(path.getByText(/win · .* loss/)).toBeVisible();
-        await path.getByRole("button", { name: "Berikutnya" }).click();
-        await expect(path.getByText("Trade 9–16 dari 101")).toBeVisible();
-        await page.keyboard.press("Escape");
-
-        await trades.fill("10");
-        await expect(page.getByText("Estimasi durasi 10 hari kalender.")).toBeVisible();
-        await frequency.fill("3");
-        await expect(page.getByText("Estimasi durasi 4 hari kalender.")).toBeVisible();
-        const dateChart = page.getByRole("img", { name: /20 Des hingga 23 Des/ });
-        await expect(dateChart).toBeVisible();
-        const chartSurface = dateChart.locator('svg[role="application"]');
-        await chartSurface.focus();
-        await expect(dateChart.getByText("Saldo awal · 20 Des", { exact: true })).toBeVisible();
-        for (const [index, day] of [20, 20, 20, 21, 21, 21, 22, 22, 22, 23].entries()) {
-          await chartSurface.press("ArrowRight");
-          await expect(dateChart.getByText(`${day} Des · Trade ${index + 1}`, { exact: true })).toBeVisible();
-        }
-        await date.fill("2026-12-21");
-        await expect(page.getByRole("img", { name: /21 Des hingga 24 Des/ })).toBeVisible();
-        await axis.getByRole("button", { name: "Hari", exact: true }).click();
-        await expect(page.getByRole("img", { name: /Hari 1 hingga Hari 4/ })).toBeVisible();
-        await frequency.fill("12");
-        await expect(page.getByText("Estimasi durasi 1 hari kalender.")).toBeVisible();
-        await expect(page.getByRole("img", { name: /Hari 1 hingga Hari 1/ })).toBeVisible();
-        for (const invalid of ["0", "1,5", ""]) {
-          await frequency.fill(invalid);
-          await expect(frequency).toHaveAttribute("aria-invalid", "true");
-          await expect(page.getByText("Estimasi durasi 1 hari kalender.")).toBeVisible();
-        }
-        await frequency.fill("3");
-
-        const capital = page.getByLabel("Modal awal (USD)", { exact: true });
-        await capital.fill("");
-        await trades.fill("12");
-        await frequency.fill("5");
-        await expect(page.getByText("Estimasi durasi 3 hari kalender.")).toBeVisible();
-        await expect(page.getByRole("img", { name: /Hari 1 hingga Hari 3/ })).toBeVisible();
-        await expect(page.getByRole("button", { name: "Simpan skenario", exact: true })).toBeDisabled();
-        await capital.fill("200");
-        await trades.fill("10");
-        await frequency.fill("3");
-
-        await page.getByRole("button", { name: "Simpan skenario", exact: true }).click();
-        const save = page.getByRole("dialog", { name: "Simpan skenario" });
-        await save.getByLabel("Nama skenario").fill("Eksplorasi uji");
-        await save.getByRole("button", { name: "Simpan", exact: true }).click();
-        await page.evaluate((key) => {
-          const items = JSON.parse(localStorage.getItem(key) ?? "[]");
-          const legacy = { ...items[0], id: "legacy", name: "Eksplorasi lama", input: { ...items[0].input } };
-          delete legacy.input.tradesPerDay;
-          localStorage.setItem(key, JSON.stringify([...items, legacy]));
-        }, "horizon-journal:exploration:" + owner.id);
-        await page.reload();
-        await page.getByRole("button", { name: "Skenario", exact: true }).click();
-        await page.getByRole("button", { name: "Gunakan Eksplorasi uji" }).click();
-        await expect(trades).toHaveValue("10");
-        await expect(frequency).toHaveValue("3");
-        await page.getByRole("button", { name: "Skenario", exact: true }).click();
-        await page.getByRole("button", { name: "Gunakan Eksplorasi lama" }).click();
-        await expect(trades).toHaveValue("10");
-        await expect(frequency).toHaveValue("1");
-        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+        await page.goto("/simulator?scenarioId=" + saved.id + "#rencana-tersimpan");
+        await expect(page).toHaveURL(/\/simulator#monte-carlo$/);
+        await expect(heading).toBeVisible();
       } finally {
         await prisma.user.deleteMany({ where: { id: { in: [owner.id, other.id] } } });
       }
@@ -297,7 +281,7 @@ for (const viewport of [
         await select.selectOption(saved.id);
         await apply.click();
         await expect(page.getByText("Skenario lama", { exact: true }).filter({ visible: true })).toBeVisible();
-        await expect(simulator).toHaveAttribute("href", `/simulator?scenarioId=${saved.id}#rencana-tersimpan`);
+        await expect(simulator).toHaveAttribute("href", "/simulator");
         await page.reload();
         await expect(select).toHaveValue(saved.id);
         await expect(page.getByText(estimate, { exact: true })).toBeVisible();

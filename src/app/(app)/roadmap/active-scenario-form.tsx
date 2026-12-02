@@ -58,8 +58,7 @@ export function ActiveScenarioForm({ active, options }: { active: ScenarioOption
           <Button type="submit" disabled={pending || selection === (active?.id ?? "")}>
             {pending ? "Menerapkan…" : "Terapkan"}
           </Button>
-          <Link className="inline-flex min-h-10 items-center text-xs text-primary hover:underline"
-            href={active ? `/simulator?scenarioId=${encodeURIComponent(active.id)}#rencana-tersimpan` : "/simulator"}>
+          <Link className="inline-flex min-h-10 items-center text-xs text-primary hover:underline" href="/simulator">
             Buka Simulasi Compounding
           </Link>
         </form>
