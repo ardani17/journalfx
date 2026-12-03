@@ -10,6 +10,11 @@ import { Field, Input } from "@/components/ui/field";
 import type { ChannelConfig } from "@/server/services/notify-channels";
 
 const CHANNEL_ENDPOINT = "/api/notifications/channels";
+const reminderFields = [
+  ["reminderMorning", "Pagi"],
+  ["reminderNoon", "Siang"],
+  ["reminderNight", "Malam"],
+] as const;
 
 async function channelRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init);
@@ -95,11 +100,11 @@ export function NotifyChannelSection({ userId, initial }: { userId: string; init
     setError(null);
     setMsg(null);
     try {
-      const { quietStartHour, quietEndHour, isActive } = cfg;
+      const { quietStartHour, quietEndHour, isActive, reminderEnabled, reminderMorning, reminderNoon, reminderNight } = cfg;
       const updated = await channelRequest<ChannelConfig>(CHANNEL_ENDPOINT, {
         method: "PUT",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ quietStartHour, quietEndHour, isActive }),
+        body: JSON.stringify({ quietStartHour, quietEndHour, isActive, reminderEnabled, reminderMorning, reminderNoon, reminderNight }),
       });
       setCfg(updated);
       setMsg("Pengaturan notifikasi tersimpan.");
@@ -185,6 +190,24 @@ export function NotifyChannelSection({ userId, initial }: { userId: string; init
               </label>
             </div>
           </div>
+          <fieldset className="space-y-2 rounded-lg border border-line-soft px-3 pb-3" aria-describedby="nc-reminder-hint">
+            <legend className="px-1 text-sm font-medium">Pengingat Harian</legend>
+            <label className="flex w-fit cursor-pointer items-center gap-2.5 text-xs text-muted">
+              <input type="checkbox" checked={cfg.reminderEnabled} onChange={(e) => setCfg({ ...cfg, reminderEnabled: e.target.checked })} className="h-4 w-4 accent-[#22e69a]" />
+              Aktifkan pengingat jurnal dan tugas
+            </label>
+            <p id="nc-reminder-hint" className="text-xs text-muted">
+              Jam mengikuti zona waktu profil ({initial.timezone}). Isi berurutan dari pagi, siang, hingga malam.
+              Pengingat hanya dikirim jika notifikasi Telegram aktif dan di luar jam tenang.
+            </p>
+            <div className="grid gap-3 sm:grid-cols-3">
+              {reminderFields.map(([key, label]) => (
+                <Field key={key} label={label} htmlFor={`nc-${key}`}>
+                  <Input id={`nc-${key}`} type="time" required value={cfg[key]} onChange={(e) => setCfg({ ...cfg, [key]: e.target.value })} />
+                </Field>
+              ))}
+            </div>
+          </fieldset>
           <div className="flex flex-wrap gap-2">
             <Button type="submit" disabled={pending !== null}>{pending === "save" ? "Menyimpan…" : "Simpan Pengaturan"}</Button>
             <Button variant="secondary" type="button" onClick={test} disabled={pending !== null || !connected || !telegramAvailable}>

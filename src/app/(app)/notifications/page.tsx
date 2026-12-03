@@ -15,7 +15,7 @@ const kindLabel: Record<string, string> = {
 export default async function NotificationsPage() {
   const user = await requireUser();
   const items = await prisma.notification.findMany({
-    where: { userId: user.id },
+    where: { userId: user.id, kind: { not: "telegram-reminder" } },
     orderBy: { createdAt: "desc" },
     take: 50,
   });

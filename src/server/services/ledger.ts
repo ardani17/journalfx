@@ -286,15 +286,22 @@ export interface WeeklySummary {
 
 export async function weeklySummary(userId: string, at = new Date()): Promise<WeeklySummary> {
   const { start, end } = zonedPeriod("WEEKLY", at, await userTimezone(userId));
-  const [opening, rows] = await Promise.all([
+  const [opening, totals] = await Promise.all([
     computeBalance(userId, undefined, start),
-    prisma.accountTransaction.findMany({
-      where: { userId, occurredAt: { gte: start, lt: end } },
-      select: { type: true, amount: true, currency: true, sourceTradeId: true, reversalOfId: true },
-    }),
+    ledgerPeriodTotals(userId, { start, end }),
   ]);
+  const base = opening.balance;
+  const returnPct = base.isZero() ? null : totals.realizedPnl.div(base).times(100);
+  return { ...totals, returnPct };
+}
 
-  // net attribution: a reversal inside the window cancels its original's bucket
+export async function ledgerPeriodTotals(userId: string, { start, end }: { start: Date; end: Date }) {
+  const rows = await prisma.accountTransaction.findMany({
+    where: { userId, occurredAt: { gte: start, lt: end } },
+    select: { type: true, amount: true, currency: true, sourceTradeId: true, reversalOfId: true },
+  });
+
+  // net attribution: a reversal inside the window cancels its original's bucket; the original may be outside it.
   const reversalIds = rows
     .filter((r) => r.type === "REVERSAL" && r.reversalOfId)
     .map((r) => r.reversalOfId!);
@@ -338,9 +345,7 @@ export async function weeklySummary(userId: string, at = new Date()): Promise<We
     if (r.type === "REALIZED_PNL" && r.sourceTradeId) tradeIds.add(r.sourceTradeId);
     bucket(r.type, amount);
   }
-  const base = opening.balance;
-  const returnPct = base.isZero() ? null : realizedPnl.div(base).times(100);
-  return { tradesCount: tradeIds.size, realizedPnl, deposits, withdrawals, returnPct };
+  return { tradesCount: tradeIds.size, realizedPnl, deposits, withdrawals };
 }
 
 /** Milestone achievement check — scans realized balance history (cheap: ledger only). */

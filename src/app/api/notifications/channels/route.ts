@@ -5,11 +5,21 @@ import { prisma } from "@/server/db";
 import { handleRouteError, ok, parseBody } from "@/lib/api";
 import { APP_NAME } from "@/lib/brand";
 
+const reminderTime = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, "Gunakan format jam 24 jam (HH:mm).").optional();
 const channelSchema = z.strictObject({
   quietStartHour: z.coerce.number().int().min(0).max(23).optional(),
   quietEndHour: z.coerce.number().int().min(0).max(23).optional(),
   isActive: z.boolean().optional(),
-});
+  reminderEnabled: z.boolean().optional(),
+  reminderMorning: reminderTime,
+  reminderNoon: reminderTime,
+  reminderNight: reminderTime,
+}).refine(({ reminderMorning, reminderNoon, reminderNight }) => {
+  if (reminderMorning === undefined && reminderNoon === undefined && reminderNight === undefined) return true;
+  if (!reminderMorning || !reminderNoon || !reminderNight) return false;
+  return reminderMorning < reminderNoon && reminderNoon < reminderNight;
+}, { message: "Isi ketiga jam pengingat dengan urutan: pagi, siang, lalu malam." });
+
 
 export async function GET() {
   try {

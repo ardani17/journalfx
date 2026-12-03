@@ -2,7 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { telegramWebhookSecret } from "@/server/services/notify-channels";
 import { handleTelegramMenuCallback, handleTelegramMessage } from "@/server/services/telegram-menu";
-import { fail, handleRouteError, ok } from "@/lib/api";
+import { fail, ok } from "@/lib/api";
 
 const telegramId = z.number().int().positive().max(2 ** 52 - 1);
 const privateChat = z.object({ id: telegramId, type: z.literal("private") });
@@ -22,6 +22,7 @@ const callbackSchema = z.object({
 });
 
 export async function POST(req: Request) {
+  const started = performance.now();
   const expected = telegramWebhookSecret();
   const received = req.headers.get("x-telegram-bot-api-secret-token");
   if (!expected || !received || received.length !== expected.length) return fail(401, "Webhook tidak terautentikasi");
@@ -29,23 +30,37 @@ export async function POST(req: Request) {
   if (provided.length !== expected.length || !timingSafeEqual(provided, Buffer.from(expected))) {
     return fail(401, "Webhook tidak terautentikasi");
   }
+  let kind = "ignored";
+  let status = 200;
   try {
     const body = await req.json().catch(() => null);
-    if (body?.check === "inline-menu") return ok({ inlineMenu: true });
+    if (body?.check === "inline-menu") {
+      kind = "probe";
+      return ok({ inlineMenu: true });
+    }
 
     const callback = callbackSchema.safeParse(body);
     if (callback.success) {
       const { from, message, id, data } = callback.data.callback_query;
-      if (from.id === message.chat.id) await handleTelegramMenuCallback(String(from.id), id, data);
+      if (from.id === message.chat.id) {
+        kind = "callback";
+        await handleTelegramMenuCallback(String(from.id), id, data);
+      }
     } else {
       const parsed = messageSchema.safeParse(body);
       if (parsed.success) {
         const { chat, text } = parsed.data.message;
+        kind = "message";
         await handleTelegramMessage(String(chat.id), text);
       }
     }
     return ok({ received: true });
-  } catch (error) {
-    return handleRouteError(error);
+  } catch {
+    status = 500;
+    return fail(status, "Terjadi kesalahan internal");
+  } finally {
+    if (process.env.NODE_ENV === "production") {
+      console.info("[telegram:webhook]", { kind, status, durationMs: Math.round(performance.now() - started) });
+    }
   }
 }

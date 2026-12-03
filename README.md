@@ -84,6 +84,16 @@ Di **Pengaturan → Notifikasi Telegram**, pilih **Temukan Chat ID** untuk membu
 
 Bot menampilkan tombol **Ringkasan Trading** dan **Tugas Hari Ini** setelah akun terhubung. Tekan **Menu Utama** untuk kembali dari ringkasan atau daftar tugas, atau pilih **Buka Menu Bot** di Pengaturan untuk membuka menu kembali di Telegram. Tombol **Tandai selesai** menyimpan status tugas di aplikasi. Jika sebuah tombol lama kedaluwarsa, bot mengirim menu baru. Pastikan webhook menerima `message` dan `callback_query` dengan menjalankan skrip pendaftaran di atas.
 
+Aktifkan **Pengingat Jurnal & Tugas** untuk menerima pesan hanya jika ada trade yang ditutup hari ini dengan jurnal belum lengkap atau tugas hari ini masih menunggu. Jadwal awal 08.00, 12.00, dan 20.00 dapat diubah menurut zona waktu profil. Slot dalam Jam Tenang dilewati. Pengingat nonaktif sampai diaktifkan oleh pengguna.
+
+**Scheduler produksi (Linux/Compose).** Terapkan migrasi dan gunakan image aplikasi terbaru sebelum mengaktifkan cron. Isi `TELEGRAM_REMINDER_SECRET` di lingkungan kontainer dengan secret acak tersendiri (misalnya `openssl rand -hex 32`); jangan masukkan nilai secret ke crontab. Contoh crontab, sesuaikan direktori, nama project Compose, dan lokasi log milik operator:
+
+```cron
+* * * * * cd /srv/horizon-journal && flock -n /run/lock/horizon-telegram.lock docker compose -p horizon-journal-google -f docker-compose.prod.yml exec -T app node scripts/run-telegram-reminders.mjs >> /var/log/horizon-telegram-cron.log 2>&1
+```
+
+Cron memanggil aplikasi melalui loopback kontainer, bukan URL publik. Gunakan direktori lock/log yang dapat ditulis akun operator. Tick berikutnya dapat mengejar hingga empat menit pada hari yang sama, tanpa mengulang pengiriman yang hasilnya tidak pasti. Hentikan cron sebelum rollback. Periksa log aplikasi `[telegram:reminders]` untuk hasil tick dan `[telegram:api]` untuk waktu ACK/pengiriman; cek `getWebhookInfo` dari lingkungan bot tanpa mencetak token. Cocokkan URL dan update yang diizinkan serta amati antrean dan waktu galat terakhir. `/api/health` hanya menguji database, bukan webhook Telegram.
+
 Untuk pengujian lokal, jalankan aplikasi dengan `APP_ORIGIN` loopback. Di terminal kedua, jalankan `node --env-file=.env scripts/poll-telegram-local.mjs` dan biarkan berjalan selama pengujian. Jika menjalankan beberapa checkout, arahkan `APP_ORIGIN` poller ke port checkout yang ingin diuji. Gunakan satu poller per bot dan hentikan poller sebelum mendaftarkan webhook HTTPS.
 
 ### Hasil Analisis AI

@@ -3,22 +3,37 @@ import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/server/db";
 import { ApiError } from "@/lib/api";
 import { APP_NAME } from "@/lib/brand";
+import { DEFAULT_TZ } from "@/lib/dates";
 
 const LINK_LIFETIME_MS = 10 * 60 * 1000;
-const DEFAULT_PREFERENCES = { quietStartHour: 22, quietEndHour: 7, isActive: true };
+const DEFAULT_PREFERENCES = {
+  quietStartHour: 22, quietEndHour: 7, isActive: true,
+  reminderEnabled: false, reminderMorning: "08:00", reminderNoon: "12:00", reminderNight: "20:00",
+};
+const preferencesSelect = {
+  quietStartHour: true, quietEndHour: true, isActive: true,
+  reminderEnabled: true, reminderMorning: true, reminderNoon: true, reminderNight: true,
+} as const;
+
+type DeliveryChannel = Preferences & { telegramChatId: string | null; timezone: string };
 
 export const TELEGRAM_MENU_START = "menu";
 
 type Preferences = typeof DEFAULT_PREFERENCES;
 type DispatchResult = {
   delivered: boolean;
-  suppressed: "quiet-hours" | "inactive" | "not-configured" | "duplicate" | null;
+  suppressed: "quiet-hours" | "inactive" | "not-configured" | "duplicate" | "schedule-changed" | null;
 };
 
 export interface ChannelConfig extends Preferences {
   telegramAvailable: boolean;
   telegramConnected: boolean;
   telegramChatId: string | null;
+  timezone: string;
+}
+
+export function telegramConfigured() {
+  return Boolean(botToken());
 }
 
 function botToken() {
@@ -31,17 +46,16 @@ export function telegramWebhookSecret() {
 }
 
 export async function channelConfig(userId: string): Promise<ChannelConfig> {
-  const channel = await prisma.notificationChannel.findUnique({
-    where: { userId },
-    select: { telegramChatId: true, quietStartHour: true, quietEndHour: true, isActive: true },
+  const account = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { timezone: true, notificationChannel: { select: { telegramChatId: true, ...preferencesSelect } } },
   });
+  const channel = account?.notificationChannel ?? { ...DEFAULT_PREFERENCES, telegramChatId: null };
   return {
-    telegramAvailable: Boolean(botToken()),
-    telegramConnected: Boolean(channel?.telegramChatId),
-    telegramChatId: channel?.telegramChatId ?? null,
-    quietStartHour: channel?.quietStartHour ?? DEFAULT_PREFERENCES.quietStartHour,
-    quietEndHour: channel?.quietEndHour ?? DEFAULT_PREFERENCES.quietEndHour,
-    isActive: channel?.isActive ?? DEFAULT_PREFERENCES.isActive,
+    ...channel,
+    telegramAvailable: telegramConfigured(),
+    telegramConnected: Boolean(channel.telegramChatId),
+    timezone: account?.timezone ?? DEFAULT_TZ,
   };
 }
 
@@ -55,19 +69,28 @@ export async function updateChannel(userId: string, data: Partial<Preferences>) 
 }
 
 async function telegramRequest(token: string, method: "getMe" | "sendMessage" | "answerCallbackQuery", data?: object) {
+  const started = performance.now();
+  let outcome: string | number = "network-error";
   try {
     const response = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(data ?? {}),
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(method === "answerCallbackQuery" ? 1500 : 8000),
       redirect: "error",
     });
+    outcome = response.status;
     if (!response.ok) return null;
     const body = await response.json();
+    outcome = body?.ok === true ? "ok" : "rejected";
     return body?.ok === true ? body.result : null;
-  } catch {
+  } catch (error) {
+    outcome = error instanceof Error && error.name === "TimeoutError" ? "timeout" : "network-error";
     return null;
+  } finally {
+    if (process.env.NODE_ENV === "production") {
+      console.info("[telegram:api]", { method, outcome, durationMs: Math.round(performance.now() - started) });
+    }
   }
 }
 
@@ -84,7 +107,7 @@ export async function sendTelegramText(chatId: string, text: string, buttons?: T
 
 export async function answerTelegramCallback(id: string, text?: string, alert = false) {
   const token = botToken();
-  if (token) await telegramRequest(token, "answerCallbackQuery", { callback_query_id: id, text, show_alert: alert });
+  return Boolean(token && await telegramRequest(token, "answerCallbackQuery", { callback_query_id: id, text, show_alert: alert }));
 }
 
 export function telegramCallbackSignature(value: string) {
@@ -133,26 +156,32 @@ export async function pairTelegramChat(chatId: string, code: string) {
   }
 }
 
-function inQuietHours(start: number, end: number, timezone: string) {
-  let hour: number;
-  try {
-    hour = Number(new Intl.DateTimeFormat("en-US", { hour: "numeric", hourCycle: "h23", timeZone: timezone }).format(new Date()));
-  } catch {
-    hour = new Date().getUTCHours();
-  }
+export function isQuietHour({ quietStartHour: start, quietEndHour: end }: Pick<Preferences, "quietStartHour" | "quietEndHour">, hour: number) {
   return start <= end ? hour >= start && hour < end : hour >= start || hour < end;
 }
 
-function pauseReason(channel: Preferences, timezone: string) {
+function pauseReason(channel: Pick<Preferences, "isActive" | "quietStartHour" | "quietEndHour">, timezone: string) {
   if (!channel.isActive) return "inactive";
-  if (inQuietHours(channel.quietStartHour, channel.quietEndHour, timezone)) return "quiet-hours";
-  return null;
+  const at = new Date();
+  let hour: number;
+  try {
+    hour = Number(new Intl.DateTimeFormat("en-US", { hour: "numeric", hourCycle: "h23", timeZone: timezone }).format(at));
+  } catch {
+    hour = at.getUTCHours();
+  }
+  return isQuietHour(channel, hour) ? "quiet-hours" : null;
 }
+
+type ReminderDelivery = {
+  stillDue: (channel: DeliveryChannel, now: Date) => boolean;
+  buttons: TelegramButton[][];
+};
 
 export async function dispatchNotification(
   userId: string,
   notificationId: string,
-  userTimezone = "Asia/Jakarta",
+  userTimezone = DEFAULT_TZ,
+  reminder?: ReminderDelivery,
 ): Promise<DispatchResult> {
   const token = botToken();
   if (!token) return { delivered: false, suppressed: "not-configured" };
@@ -181,20 +210,19 @@ export async function dispatchNotification(
 
   return prisma.$transaction(async (tx) => {
     // Keep the chat bound to this account throughout dispatch.
-    const [channel] = await tx.$queryRaw<Array<Preferences & { telegramChatId: string | null }>>`
-      SELECT "telegramChatId", "quietStartHour", "quietEndHour", "isActive"
-      FROM "NotificationChannel" WHERE "userId" = ${userId} FOR SHARE
+    const [channel] = await tx.$queryRaw<DeliveryChannel[]>`
+      SELECT c."telegramChatId", c."quietStartHour", c."quietEndHour", c."isActive",
+             c."reminderEnabled", c."reminderMorning", c."reminderNoon", c."reminderNight", u."timezone"
+      FROM "NotificationChannel" c JOIN "User" u ON u."id" = c."userId"
+      WHERE c."userId" = ${userId} FOR SHARE OF c
     `;
     if (channel?.telegramChatId !== chatId) return { delivered: false, suppressed: "not-configured" };
-    const paused = pauseReason(channel, userTimezone);
+    const paused = pauseReason(channel, reminder ? channel.timezone : userTimezone);
     if (paused) return { delivered: false, suppressed: paused };
+    if (reminder && !reminder.stillDue(channel, new Date())) return { delivered: false, suppressed: "schedule-changed" };
 
     const icon = notice.severity === "CRITICAL" ? "🚨" : notice.severity === "WARNING" ? "⚠️" : "ℹ️";
-    const result = await telegramRequest(token, "sendMessage", {
-      chat_id: chatId,
-      text: `${icon} ${notice.title}${notice.body ? `\n${notice.body}` : ""}\n\n— ${APP_NAME}`,
-      link_preview_options: { is_disabled: true },
-    });
-    return { delivered: Boolean(result), suppressed: null };
+    const delivered = await sendTelegramText(chatId, `${icon} ${notice.title}${notice.body ? `\n${notice.body}` : ""}\n\n— ${APP_NAME}`, reminder?.buttons);
+    return { delivered, suppressed: null };
   }, { timeout: 12000 });
 }

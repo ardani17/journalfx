@@ -7,25 +7,28 @@ const prisma = createPrismaClient();
 
 test.afterAll(() => prisma.$disconnect());
 
-test("preserves the verified Telegram connection while editing the pairing input", async ({ page, baseURL }, testInfo) => {
+test("preserves the verified Telegram connection and saves reminder settings", async ({ page, baseURL }, testInfo) => {
+  const endpoint = "/api/notifications/channels";
   const chatId = String(randomInt(100_000_000, 2_147_483_646));
   const user = await prisma.user.create({
     data: {
       googleSubject: randomUUID(), email: "telegram-settings@example.test", name: "Telegram QA",
+      timezone: "Asia/Makassar",
       projects: { create: { name: "Telegram QA", initialCapital: 200 } },
       notificationChannel: { create: { telegramChatId: chatId } },
     },
   });
   try {
-    await page.route("**/api/notifications/channels", async (route) => {
+    await page.route(`**${endpoint}`, async (route) => {
       if (route.request().method() === "POST") {
         expect(route.request().postData()).toBeNull();
         await route.fulfill({ json: { ok: true, data: { delivered: true, suppressed: null } } });
+      } else if (route.request().method() === "GET") {
+        const response = await route.fetch();
+        const body = await response.json();
+        await route.fulfill({ response, json: { ...body, data: { ...body.data, telegramAvailable: true } } });
       } else {
-        await route.fulfill({ json: { ok: true, data: {
-          telegramAvailable: true, telegramConnected: true, telegramChatId: chatId,
-          isActive: true, quietStartHour: 22, quietEndHour: 7,
-        } } });
+        await route.continue();
       }
     });
     await page.context().addCookies([{
@@ -45,6 +48,45 @@ test("preserves the verified Telegram connection while editing the pairing input
     await expect(page.getByText("Terhubung", { exact: true })).toBeVisible();
     await send.click();
     await expect(page.getByText("Pesan tes terkirim ke Telegram.")).toBeVisible();
+
+    const enabled = page.getByRole("checkbox", { name: "Aktifkan pengingat jurnal dan tugas" });
+    const morning = page.getByLabel("Pagi", { exact: true });
+    const noon = page.getByLabel("Siang", { exact: true });
+    const night = page.getByLabel("Malam", { exact: true });
+    await expect(page.getByText(/Jam mengikuti zona waktu profil \(Asia\/Makassar\)/)).toBeVisible();
+    await expect(enabled).not.toBeChecked();
+    await expect(morning).toHaveValue("08:00");
+    await expect(noon).toHaveValue("12:00");
+    await expect(night).toHaveValue("20:00");
+    await enabled.check();
+    await morning.fill("07:30");
+    await noon.fill("12:15");
+    await night.fill("20:45");
+    await page.getByRole("button", { name: "Simpan Pengaturan" }).click();
+    await expect(page.getByText("Pengaturan notifikasi tersimpan.")).toBeVisible();
+    await page.reload();
+    await expect(enabled).toBeChecked();
+    await expect(morning).toHaveValue("07:30");
+    await expect(noon).toHaveValue("12:15");
+    await expect(night).toHaveValue("20:45");
+
+    for (const schedule of [
+      { reminderMorning: "07:00" },
+      { reminderMorning: "07:00", reminderNoon: "12:00", reminderNight: "24:00" },
+      { reminderMorning: "12:00", reminderNoon: "12:00", reminderNight: "20:00" },
+      { reminderMorning: "13:00", reminderNoon: "12:00", reminderNight: "20:00" },
+      { timezone: "UTC" },
+    ]) {
+      expect((await page.request.put(endpoint, { data: schedule })).status()).toBe(400);
+    }
+    await expect(await page.request.put(endpoint, { data: { reminderEnabled: false } })).toBeOK();
+    await expect(await page.request.put(endpoint, { data: { quietStartHour: 21 } })).toBeOK();
+    const config = await page.request.get(endpoint);
+    await expect(config).toBeOK();
+    expect(await config.json()).toMatchObject({ ok: true, data: {
+      telegramChatId: chatId, isActive: true, quietStartHour: 21, quietEndHour: 7, timezone: "Asia/Makassar",
+      reminderEnabled: false, reminderMorning: "07:30", reminderNoon: "12:15", reminderNight: "20:45",
+    } });
     await page.screenshot({ path: testInfo.outputPath("telegram-verified-desktop.png") });
     await page.setViewportSize({ width: 390, height: 844 });
     await entered.scrollIntoViewIfNeeded();

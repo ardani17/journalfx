@@ -9,6 +9,7 @@ const PUBLIC_PAGES = new Set([
 const PUBLIC_API = new Set([
   "/api/health", "/api/auth/google/start", "/api/auth/google/callback", "/api/auth/logout",
   "/api/integrations/telegram/webhook",
+  "/api/internal/telegram/reminders", // Authenticated by the scheduler route, not a user session.
 ]);
 
 export async function proxy(req: NextRequest) {
