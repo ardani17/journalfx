@@ -1,0 +1,1 @@
+ALTER TABLE "DailyActivity" ADD COLUMN "movedAt" TIMESTAMP(3);

@@ -3,7 +3,7 @@ import { ApiError } from "@/lib/api";
 import { prisma } from "@/server/db";
 
 export const activityTypeSelect = {
-  id: true, name: true, kind: true, archivedAt: true,
+  id: true, name: true, kind: true, color: true, archivedAt: true,
 } satisfies Prisma.DailyActivityTypeSelect;
 
 export type TaskActivityType = Prisma.DailyActivityTypeGetPayload<{ select: typeof activityTypeSelect }>;
@@ -15,8 +15,8 @@ export function defaultActivityTypeId(userId: string, kind: DailyActivityKind) {
 export async function ensureDefaultActivityTypes(db: Prisma.TransactionClient, userId: string) {
   await db.dailyActivityType.createMany({
     data: [
-      { id: defaultActivityTypeId(userId, "GENERAL"), userId, name: "Umum", kind: "GENERAL" },
-      { id: defaultActivityTypeId(userId, "TRADING"), userId, name: "Trading", kind: "TRADING" },
+      { id: defaultActivityTypeId(userId, "GENERAL"), userId, name: "Umum", kind: "GENERAL", color: "#38BDF8" },
+      { id: defaultActivityTypeId(userId, "TRADING"), userId, name: "Trading", kind: "TRADING", color: "#2EE59D" },
     ],
     skipDuplicates: true,
   });
@@ -43,7 +43,7 @@ function handleTypeWriteError(error: unknown): never {
   throw error;
 }
 
-export async function createActivityType(userId: string, input: { name: string; kind: DailyActivityKind }) {
+export async function createActivityType(userId: string, input: { name: string; kind: DailyActivityKind; color?: string }) {
   try {
     return await prisma.$transaction(async (tx) => {
       await ensureDefaultActivityTypes(tx, userId);

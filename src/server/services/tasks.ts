@@ -1,7 +1,7 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api";
 import { addUTCDays } from "@/lib/dates";
-import type { CreateActivity, TaskReflection, UpdateActivity } from "@/lib/validation/tasks";
+import type { CreateActivity, ReflectionActivity, TaskReflection, UpdateActivity } from "@/lib/validation/tasks";
 import { prisma } from "@/server/db";
 import { activityTypeSelect, defaultActivityTypeId, ensureDefaultActivityTypes } from "./task-types";
 
@@ -11,6 +11,9 @@ const activitySelect = {
   kind: true,
   type: { select: activityTypeSelect },
   status: true,
+  priority: true,
+  isTwoMinute: true,
+  habitStacking: true,
   entryConditions: true,
   actualNotes: true,
   strategy: { select: { id: true, name: true } },
@@ -76,8 +79,8 @@ export async function getTaskDayPage(userId: string, dateKey: string, page: numb
 async function validatePlanFields(
   db: Prisma.TransactionClient,
   userId: string,
-  input: Pick<CreateActivity, "plan" | "typeId" | "kind" | "strategyId" | "entryConditions">,
-  current?: { typeId: string | null; kind: TaskActivity["kind"] },
+  input: Omit<CreateActivity, "date" | "requestId">,
+  current?: { typeId: string | null; kind: TaskActivity["kind"]; strategyId: string | null },
 ) {
   let typeId = input.typeId;
   if (typeId === undefined) {
@@ -96,11 +99,20 @@ async function validatePlanFields(
   if (typeId && (!type || (type.archivedAt && current?.typeId !== typeId))) {
     throw new ApiError(404, "Jenis kegiatan tidak ditemukan");
   }
-  const kind = type?.kind ?? (input.typeId === undefined ? input.kind : undefined) ?? "GENERAL";
-  const fields = { plan: input.plan, kind, typeId };
+  const explicitKind = input.typeId === undefined ? input.kind : undefined;
+  const previousKind = current?.typeId === typeId ? current?.kind : undefined;
+  const kind = type?.kind ?? explicitKind ?? previousKind ?? "GENERAL";
+  const fields = {
+    plan: input.plan,
+    kind,
+    typeId,
+    priority: input.priority,
+    isTwoMinute: input.isTwoMinute,
+    habitStacking: input.habitStacking,
+  };
   if (kind !== "TRADING") return fields;
 
-  const strategyId = input.strategyId ?? null;
+  const strategyId = input.strategyId === undefined ? current?.strategyId : input.strategyId;
   if (strategyId && !await db.strategy.findUnique({ where: { id: strategyId, userId }, select: { id: true } })) {
     throw new ApiError(404, "Strategi tidak ditemukan");
   }
@@ -120,22 +132,41 @@ async function findOrCreateDay(tx: Prisma.TransactionClient, userId: string, dat
 }
 
 export async function createActivity(userId: string, input: CreateActivity) {
-  const date = new Date(input.date);
-  return prisma.$transaction(async (tx) => {
-    const day = await findOrCreateDay(tx, userId, date);
-    const key = { dailyPlanId: day.id, requestId: input.requestId };
-    const where = { dailyPlanId_requestId: key };
-    const select = { id: true };
-    const existing = await tx.dailyActivity.findUnique({ where, select });
-    if (existing) return { id: existing.id, created: false };
+  return prisma.$transaction((tx) => createActivityInDay(tx, userId, input));
+}
 
-    const fields = await validatePlanFields(tx, userId, input);
-    const { count } = await tx.dailyActivity.createMany({
-      data: { ...key, ...fields },
-      skipDuplicates: true,
+async function createActivityInDay(tx: Prisma.TransactionClient, userId: string, input: CreateActivity) {
+  const day = await findOrCreateDay(tx, userId, new Date(input.date));
+  const key = { dailyPlanId: day.id, requestId: input.requestId };
+  const where = { dailyPlanId_requestId: key };
+  const select = { id: true };
+  const existing = await tx.dailyActivity.findUnique({ where, select });
+  if (existing) return { id: existing.id, created: false };
+
+  const fields = await validatePlanFields(tx, userId, input);
+  const { count } = await tx.dailyActivity.createMany({
+    data: { ...key, ...fields },
+    skipDuplicates: true,
+  });
+  const { id } = await tx.dailyActivity.findUniqueOrThrow({ where, select });
+  return { id, created: count === 1 };
+}
+
+export async function createActivityFromReflection(userId: string, input: ReflectionActivity, tomorrow: string) {
+  return prisma.$transaction(async (tx) => {
+    const result = await createActivityInDay(tx, userId, {
+      requestId: input.requestId,
+      date: tomorrow,
+      plan: input.reflection,
+      priority: "HIGH",
+      isTwoMinute: true,
+      habitStacking: "Refleksi perbaikan 1% hari sebelumnya",
     });
-    const { id } = await tx.dailyActivity.findUniqueOrThrow({ where, select });
-    return { id, created: count === 1 };
+    if (result.created) {
+      const day = await findOrCreateDay(tx, userId, new Date(input.date));
+      await tx.dailyPlan.update({ where: { id: day.id }, data: { reflection: input.reflection } });
+    }
+    return result;
   });
 }
 
@@ -145,10 +176,22 @@ export async function updateActivity(userId: string, id: string, input: UpdateAc
     let where: Prisma.DailyActivityWhereInput = owner;
     let data: Prisma.DailyActivityUncheckedUpdateManyInput;
     if (input.section === "plan") {
-      const current = await tx.dailyActivity.findUnique({ where: owner, select: { typeId: true, kind: true } });
+      const current = await tx.dailyActivity.findUnique({
+        where: owner,
+        select: { typeId: true, kind: true, dailyPlanId: true, strategyId: true },
+      });
       if (!current) throw new ApiError(404, "Kegiatan tidak ditemukan");
       data = await validatePlanFields(tx, userId, input, current);
+      if (input.date) {
+        const target = await findOrCreateDay(tx, userId, new Date(input.date));
+        if (target.id !== current.dailyPlanId) {
+          data.dailyPlanId = target.id;
+          data.movedAt = new Date();
+        }
+      }
       where = { ...owner, ...current };
+    } else if (input.section === "completion") {
+      data = { status: input.completed ? "COMPLETED" : "PENDING" };
     } else {
       data = { status: input.status, actualNotes: input.actualNotes };
     }

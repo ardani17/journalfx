@@ -28,6 +28,85 @@ async function signIn(context: BrowserContext, baseURL: string, user: { id: stri
   }]);
 }
 
+test("uses Atomic Habits with account data and isolates both example controls", async ({ page, baseURL, request }, testInfo) => {
+  const user = await createUser();
+  const title = "Baca dua halaman";
+  const identity = "Saya membaca setiap hari.";
+
+  try {
+    expect((await request.get("/api/tasks/atomic")).status()).toBe(401);
+    await signIn(page.context(), baseURL!, user);
+    await page.goto("/tasks");
+    const mainNav = page.getByRole("navigation", { name: "Navigasi utama" });
+    await expect(mainNav.getByRole("link", { name: "Tugas / Jadwal" })).toHaveAttribute("aria-current", "page");
+    const date = page.getByLabel("Tanggal rencana", { exact: true });
+    await expect(date).toHaveValue(/\d{4}-\d{2}-\d{2}/);
+    const today = await date.inputValue();
+    const accountSnapshot = async () => {
+      const response = await page.request.get(`/api/tasks/atomic?date=${today}`);
+      expect(response.ok()).toBeTruthy();
+      return (await response.json()).data;
+    };
+
+    await page.getByLabel(/Identitas Saya/).fill(identity);
+    await expect.poll(async () => (await accountSnapshot()).identityStatement).toBe(identity);
+    await page.locator("#btn-target-today").click();
+    await page.locator("#new-task-title").fill(title);
+    await page.locator("#new-task-priority").selectOption("Tinggi");
+    await page.locator("#new-task-2min").check();
+    await page.locator("#new-task-stacking").fill("Minum kopi");
+    await page.getByRole("button", { name: "Simpan ke Jadwal" }).click();
+    const activity = page.locator(".task-item").filter({ hasText: title });
+    await expect(activity).toContainText("Minum kopi");
+    await page.getByRole("tab", { name: /2 Menit/ }).click();
+    await expect(activity).toBeVisible();
+    await activity.getByRole("button", { name: "Tandai selesai" }).click();
+    await expect(activity.getByRole("button", { name: "Tandai selesai" })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("#identity-votes-count")).toHaveText("1");
+    await expect(page.locator("#streak-current-badge")).toHaveText("Streak: 1 hari");
+
+    await page.getByLabel("Langkah perbaikan").fill("Siapkan buku sebelum tidur.");
+    await page.getByRole("button", { name: "Jadikan Kegiatan Besok" }).click();
+    await page.getByRole("button", { name: "Lihat Besok" }).click();
+    await expect(page.locator(".task-list")).toContainText("Siapkan buku sebelum tidur.");
+    await page.goto(`/tasks?date=${today}`);
+    await expect(page.getByLabel("Langkah perbaikan")).toHaveValue("Siapkan buku sebelum tidur.");
+    const beforeExamples = await accountSnapshot();
+
+    for (const label of ["Reset Contoh", "Kosongkan"]) {
+      await page.getByRole("button", { name: label, exact: true }).click();
+      await page.getByRole("button", { name: "Ya, Lanjutkan" }).click();
+      await expect(page.getByRole("region", { name: "Mode contoh" })).toBeVisible();
+      await expect(page.getByText(title, { exact: true })).toHaveCount(0);
+      if (label === "Reset Contoh") {
+        await expect(page.locator(".task-list")).toContainText("Baca 2 halaman buku Atomic Habits");
+        await page.screenshot({ path: testInfo.outputPath("atomic-habits-desktop.png"), fullPage: true });
+      } else {
+        await expect(page.locator(".task-list")).toContainText("Belum ada kegiatan");
+      }
+      await page.getByRole("button", { name: "Kembali ke jadwal akun" }).click();
+      await expect(activity).toBeVisible();
+      expect(await accountSnapshot()).toEqual(beforeExamples);
+    }
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload();
+    await expect(activity).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await page.getByRole("button", { name: "Buka menu navigasi" }).click();
+    const mobileMenu = page.getByRole("dialog", { name: "Menu navigasi" });
+    await expect(mobileMenu.getByRole("link", { name: "Tugas / Jadwal" })).toHaveAttribute("aria-current", "page");
+    await mobileMenu.getByRole("link", { name: "Dasbor" }).click();
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await page.getByRole("button", { name: "Buka menu navigasi" }).click();
+    await mobileMenu.getByRole("link", { name: "Tugas / Jadwal" }).click();
+    await expect(activity).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath("atomic-habits-mobile.png"), fullPage: true });
+  } finally {
+    await prisma.user.delete({ where: { id: user.id } });
+  }
+});
+
 test("plans tomorrow, records outcomes, reviews history and opens the schedule on mobile", async ({ page, baseURL }, testInfo) => {
   const user = await createUser();
 
@@ -36,6 +115,8 @@ test("plans tomorrow, records outcomes, reviews history and opens the schedule o
     await signIn(page.context(), baseURL!, user);
     await page.goto("/dashboard");
     await page.getByRole("navigation", { name: "Navigasi utama" }).getByRole("link", { name: "Tugas / Jadwal" }).click();
+    await expect(page).toHaveURL(/\/tasks$/);
+    await page.goto("/tasks/details");
     const formatLocal = new Intl.DateTimeFormat("sv-SE", {
       dateStyle: "short",
       timeZone: user.timezone,
@@ -110,6 +191,8 @@ test("plans tomorrow, records outcomes, reviews history and opens the schedule o
     await page.goto("/dashboard");
     await page.getByRole("button", { name: "Buka menu navigasi" }).click();
     await page.getByRole("dialog", { name: "Menu navigasi" }).getByRole("link", { name: "Tugas / Jadwal" }).click();
+    await expect(page).toHaveURL(/\/tasks$/);
+    await page.goto("/tasks/details");
     await page.getByRole("link", { name: "Besok", exact: true }).click();
     await expect(page.getByText("Tidak membuka posisi karena kondisi belum terpenuhi.")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
@@ -148,16 +231,16 @@ test("protects private plans, reflections and strategies at the normal page and 
     expect((await otherContext.request.delete(`/api/tasks/${id}`)).status()).toBe(404);
 
     const otherPage = await otherContext.newPage();
-    await otherPage.goto(`/tasks?date=${date}`);
+    await otherPage.goto(`/tasks/details?date=${date}`);
     await expect(otherPage.getByText("Belum ada rencana")).toBeVisible();
     await expect(otherPage.getByText("Rencana privat")).toHaveCount(0);
     await otherPage.getByRole("button", { name: "Tambah kegiatan" }).click();
     await otherPage.getByLabel("Jenis kegiatan").selectOption({ label: "Trading" });
     await expect(otherPage.getByRole("option", { name: "Strategi privat" })).toHaveCount(0);
-    await otherPage.goto("/tasks?date=2028-03-01");
+    await otherPage.goto("/tasks/details?date=2028-03-01");
     await expect(otherPage.getByText("Refleksi privat")).toHaveCount(0);
 
-    await page.goto(`/tasks?date=${date}`);
+    await page.goto(`/tasks/details?date=${date}`);
     await expect(page.getByText("Rencana privat", { exact: true })).toBeVisible();
     await expect(page.getByText("Menunggu", { exact: true })).toBeVisible();
     await expect(page.getByLabel("Langkah perbaikan")).toHaveValue("Refleksi privat");
@@ -174,7 +257,7 @@ test("manages activity types on mobile and changes an existing activity without 
   try {
     await page.setViewportSize({ width: 390, height: 844 });
     await signIn(page.context(), baseURL!, user);
-    await page.goto("/tasks?date=2028-03-05");
+    await page.goto("/tasks/details?date=2028-03-05");
     await page.getByRole("button", { name: "Tambah kegiatan" }).click();
     const kinds = page.getByLabel("Jenis kegiatan");
     await kinds.selectOption({ label: "Trading" });
@@ -231,7 +314,7 @@ test("adds the first strategy from a trading activity without losing the plan", 
   try {
     await page.setViewportSize({ width: 390, height: 844 });
     await signIn(page.context(), baseURL!, user);
-    await page.goto("/tasks?date=2028-03-06");
+    await page.goto("/tasks/details?date=2028-03-06");
     await page.getByRole("button", { name: "Tambah kegiatan" }).click();
     await page.getByLabel("Rencana kegiatan", { exact: true }).fill(plan);
     await page.getByLabel("Jenis kegiatan").selectOption({ label: "Trading" });

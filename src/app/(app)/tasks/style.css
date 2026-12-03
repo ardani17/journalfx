@@ -1,0 +1,1245 @@
+/* ==========================================================================
+   DESIGN TOKENS & PALET OBSIDIAN DARK NAVY + MINT EMERALD
+   ========================================================================== */
+.atomic-tasks {
+    --bg-main: #0B0E17;
+    --bg-card: #121826;
+    --bg-sub: #0D121D;
+    --bg-hover: #182032;
+    --border-color: #222B3C;
+    --border-focus: #2EE59D;
+    --text-primary: #F8FAFC;
+    --text-secondary: #94A3B8;
+    --text-muted: #64748B;
+    --accent-mint: #2EE59D;
+    --accent-mint-hover: #24D18C;
+    --accent-mint-text: #052E16;
+    --accent-mint-soft: rgba(46, 229, 157, 0.14);
+    --accent-mint-border: rgba(46, 229, 157, 0.42);
+    --danger: #F87171;
+    --danger-soft: rgba(248, 113, 113, 0.14);
+    --warning: #FBBF24;
+    --warning-soft: rgba(251, 191, 36, 0.14);
+    --info: #38BDF8;
+    --radius-lg: 14px;
+    --radius-md: 10px;
+    --radius-sm: 8px;
+    --shadow-card: 0 10px 28px rgba(0, 0, 0, 0.35);
+    --glow-mint: 0 0 18px rgba(46, 229, 157, 0.22);
+}
+
+/* ==========================================================================
+   RESET & TIPOGRAFI DASAR
+   ========================================================================== */
+.atomic-tasks *, .atomic-tasks *::before, .atomic-tasks *::after {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+.atomic-tasks {
+    color: var(--text-primary);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    color-scheme: dark;
+    display: block;
+    min-width: 0;
+}
+
+.atomic-tasks button, .atomic-tasks input, .atomic-tasks select, .atomic-tasks textarea {
+    font-family: inherit;
+    color: var(--text-primary);
+}
+
+.atomic-tasks button {
+    cursor: pointer;
+    border: none;
+    background: none;
+}
+
+/* ==========================================================================
+   LAYOUT UTAMA
+   ========================================================================== */
+.atomic-tasks .app-container {
+    max-width: 1240px;
+    margin: 0 auto;
+    container: atomic-tasks-content / inline-size;
+}
+
+.atomic-tasks .card {
+    background-color: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    padding: 20px;
+    box-shadow: var(--shadow-card);
+}
+
+.atomic-tasks .sub-card {
+    background-color: var(--bg-sub);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    padding: 14px 16px;
+}
+
+/* ==========================================================================
+   HEADER & IDENTITAS BERBASIS KEBIASAAN
+   ========================================================================== */
+.atomic-tasks .top-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 18px;
+}
+
+.atomic-tasks .title-group {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.atomic-tasks .app-title {
+    font-size: 1.45rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--text-primary);
+}
+
+.atomic-tasks .badge-1percent {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 11px;
+    border-radius: 999px;
+    background-color: var(--accent-mint-soft);
+    border: 1px solid var(--accent-mint-border);
+    color: var(--accent-mint);
+    font-size: 0.75rem;
+    font-weight: 700;
+}
+
+.atomic-tasks .header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.atomic-tasks .btn-ghost {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 12px;
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-card);
+    border: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    font-size: 0.78rem;
+    font-weight: 600;
+    transition: all 0.18s ease;
+}
+
+.atomic-tasks .btn-ghost:hover {
+    color: var(--text-primary);
+    border-color: var(--accent-mint-border);
+    background-color: var(--bg-hover);
+}
+
+.atomic-tasks .btn-ghost.danger:hover {
+    color: var(--danger);
+    border-color: rgba(248, 113, 113, 0.45);
+}
+
+/* Banner Identitas */
+.atomic-tasks .identity-card {
+    margin-bottom: 18px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    border-left: 3px solid var(--accent-mint);
+}
+
+.atomic-tasks .identity-left {
+    flex: 1 1 420px;
+}
+
+.atomic-tasks .identity-label {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 0.74rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--accent-mint);
+    margin-bottom: 6px;
+}
+
+.atomic-tasks .identity-input {
+    width: 100%;
+    background-color: var(--bg-sub);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    padding: 9px 12px;
+    font-size: 0.9rem;
+    font-weight: 500;
+    color: var(--text-primary);
+    transition: border-color 0.18s ease;
+}
+
+.atomic-tasks .identity-input:focus {
+    outline: none;
+    border-color: var(--accent-mint);
+}
+
+.atomic-tasks .identity-votes-box {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    background-color: var(--bg-sub);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    padding: 10px 16px;
+}
+
+.atomic-tasks .votes-count {
+    font-size: 1.4rem;
+    font-weight: 800;
+    color: var(--accent-mint);
+    line-height: 1.1;
+}
+
+.atomic-tasks .votes-text {
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+}
+
+/* ==========================================================================
+   CARD NAVIGASI TANGGAL & KETERLAKSANAAN HARIAN
+   ========================================================================== */
+.atomic-tasks .overview-card {
+    margin-bottom: 18px;
+    display: grid;
+    grid-template-columns: 1fr 1.2fr;
+    gap: 18px;
+    align-items: stretch;
+}
+
+.atomic-tasks .date-label {
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    margin-bottom: 8px;
+    display: block;
+}
+
+.atomic-tasks .date-controls-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+
+.atomic-tasks .input-date {
+    background-color: var(--bg-sub);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    padding: 8px 12px;
+    font-size: 0.85rem;
+    color: var(--text-primary);
+    min-height: 38px;
+}
+
+.atomic-tasks .input-date:focus {
+    outline: none;
+    border-color: var(--accent-mint);
+}
+
+.atomic-tasks .btn-outline {
+    padding: 8px 14px;
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-sub);
+    border: 1px solid var(--border-color);
+    color: var(--text-primary);
+    font-size: 0.82rem;
+    font-weight: 600;
+    min-height: 38px;
+    transition: all 0.18s ease;
+}
+
+.atomic-tasks .btn-outline:hover {
+    border-color: var(--accent-mint);
+    background-color: var(--bg-hover);
+}
+
+.atomic-tasks .quick-day-pills {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.atomic-tasks .pill-day {
+    padding: 6px 13px;
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-sub);
+    border: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    font-size: 0.8rem;
+    font-weight: 600;
+    transition: all 0.18s ease;
+}
+
+.atomic-tasks .pill-day:hover {
+    color: var(--text-primary);
+    border-color: #334155;
+}
+
+.atomic-tasks .pill-day.active {
+    background-color: var(--accent-mint-soft);
+    border-color: var(--accent-mint-border);
+    color: var(--accent-mint);
+}
+
+.atomic-tasks .active-date-caption {
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+    margin-left: auto;
+}
+
+/* Keterlaksanaan & Streak */
+.atomic-tasks .execution-box {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.atomic-tasks .execution-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.atomic-tasks .execution-title {
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+.atomic-tasks .streak-badges {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.atomic-tasks .streak-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    background-color: var(--bg-card);
+    border: 1px solid var(--border-color);
+    color: var(--text-primary);
+}
+
+.atomic-tasks .streak-pill.highlight {
+    color: var(--accent-mint);
+    border-color: var(--accent-mint-border);
+    background-color: var(--accent-mint-soft);
+}
+
+.atomic-tasks .execution-status-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.atomic-tasks .execution-main-text {
+    font-size: 0.98rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.atomic-tasks .execution-percent {
+    font-size: 1.05rem;
+    font-weight: 800;
+    color: var(--accent-mint);
+}
+
+.atomic-tasks .progress-track {
+    width: 100%;
+    height: 8px;
+    background-color: #1A2333;
+    border-radius: 999px;
+    overflow: hidden;
+}
+
+.atomic-tasks .progress-fill {
+    height: 100%;
+    width: 0%;
+    background-color: var(--accent-mint);
+    border-radius: 999px;
+    transition: width 0.3s ease;
+    box-shadow: var(--glow-mint);
+}
+
+.atomic-tasks .never-miss-alert {
+    display: none;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 11px;
+    border-radius: var(--radius-sm);
+    background-color: var(--warning-soft);
+    border: 1px solid rgba(251, 191, 36, 0.38);
+    color: #FDE68A;
+    font-size: 0.75rem;
+    font-weight: 500;
+}
+
+.atomic-tasks .never-miss-alert.visible {
+    display: flex;
+}
+
+/* ==========================================================================
+   GRID UTAMA 2 KOLOM (RENCANA KEGIATAN DI KIRI, REFLEKSI & RIWAYAT DI KANAN)
+   ========================================================================== */
+.atomic-tasks .main-grid {
+    display: grid;
+    grid-template-columns: 1.65fr 1fr;
+    gap: 18px;
+    align-items: start;
+}
+
+.atomic-tasks .left-column, .atomic-tasks .right-column {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+}
+
+/* Header Rencana Kegiatan */
+.atomic-tasks .section-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 16px;
+}
+
+.atomic-tasks .section-title {
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.atomic-tasks .section-subtitle {
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+    margin-top: 2px;
+}
+
+.atomic-tasks .section-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 9px;
+}
+
+.atomic-tasks .btn-mint {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    padding: 9px 16px;
+    border-radius: var(--radius-md);
+    background-color: var(--accent-mint);
+    color: var(--accent-mint-text);
+    font-size: 0.84rem;
+    font-weight: 700;
+    box-shadow: var(--glow-mint);
+    transition: all 0.18s ease;
+}
+
+.atomic-tasks .btn-mint:hover {
+    background-color: var(--accent-mint-hover);
+    transform: translateY(-1px);
+}
+
+/* ==========================================================================
+   PANEL FORM TAMBAH KEGIATAN (MENDUKUNG LINTAS TANGGAL)
+   ========================================================================== */
+.atomic-tasks .add-form-panel {
+    background-color: var(--bg-sub);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    padding: 16px;
+    margin-bottom: 16px;
+}
+
+.atomic-tasks .add-form-panel.hidden {
+    display: none;
+}
+
+.atomic-tasks .form-panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+}
+
+.atomic-tasks .form-panel-title {
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: var(--accent-mint);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+/* Pemilih Target Tanggal (Hari ini / Besok / Pilih Tanggal) */
+.atomic-tasks .target-date-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-card);
+    border: 1px solid var(--border-color);
+    margin-bottom: 12px;
+}
+
+.atomic-tasks .target-date-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.atomic-tasks .target-label {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    margin-right: 4px;
+}
+
+.atomic-tasks .btn-target-date {
+    padding: 5px 11px;
+    border-radius: 7px;
+    font-size: 0.76rem;
+    font-weight: 600;
+    background-color: var(--bg-sub);
+    border: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    transition: all 0.16s ease;
+}
+
+.atomic-tasks .btn-target-date:hover {
+    color: var(--text-primary);
+    border-color: #334155;
+}
+
+.atomic-tasks .btn-target-date.active {
+    background-color: var(--accent-mint-soft);
+    border-color: var(--accent-mint-border);
+    color: var(--accent-mint);
+    font-weight: 700;
+}
+
+.atomic-tasks .input-target-date {
+    padding: 4px 9px;
+    border-radius: 7px;
+    background-color: var(--bg-sub);
+    border: 1px solid var(--border-color);
+    font-size: 0.76rem;
+    color: var(--text-primary);
+}
+
+.atomic-tasks .input-target-date:focus {
+    outline: none;
+    border-color: var(--accent-mint);
+}
+
+.atomic-tasks .target-preview-badge {
+    font-size: 0.75rem;
+    font-weight: 700;
+    color: var(--accent-mint);
+}
+
+.atomic-tasks .form-grid-main {
+    display: grid;
+    grid-template-columns: 1.6fr 1fr 0.9fr;
+    gap: 10px;
+    margin-bottom: 10px;
+}
+
+.atomic-tasks .form-grid-atomic {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 10px;
+    align-items: center;
+    margin-bottom: 12px;
+}
+
+.atomic-tasks .field-input, .atomic-tasks .field-select, .atomic-tasks .field-textarea {
+    width: 100%;
+    background-color: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    padding: 9px 12px;
+    font-size: 0.84rem;
+    color: var(--text-primary);
+    transition: border-color 0.18s ease;
+}
+
+.atomic-tasks .field-input::placeholder, .atomic-tasks .field-textarea::placeholder {
+    color: var(--text-muted);
+}
+
+.atomic-tasks .field-input:focus, .atomic-tasks .field-select:focus, .atomic-tasks .field-textarea:focus {
+    outline: none;
+    border-color: var(--accent-mint);
+}
+
+.atomic-tasks .checkbox-card {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 12px;
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-card);
+    border: 1px solid var(--border-color);
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+}
+
+.atomic-tasks .checkbox-card:hover {
+    border-color: var(--accent-mint-border);
+}
+
+.atomic-tasks .checkbox-card input[type="checkbox"] {
+    accent-color: var(--accent-mint);
+    width: 15px;
+    height: 15px;
+    cursor: pointer;
+}
+
+.atomic-tasks .form-footer-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+}
+
+/* ==========================================================================
+   BAR PENCARIAN & FILTER
+   ========================================================================== */
+.atomic-tasks .filter-toolbar {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-bottom: 14px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.atomic-tasks .search-and-cat-row {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 10px;
+}
+
+.atomic-tasks .search-wrapper {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.atomic-tasks .search-icon {
+    position: absolute;
+    left: 11px;
+    color: var(--text-muted);
+    pointer-events: none;
+    display: flex;
+}
+
+.atomic-tasks .search-input {
+    width: 100%;
+    background-color: var(--bg-sub);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    padding: 8px 12px 8px 34px;
+    font-size: 0.82rem;
+    color: var(--text-primary);
+}
+
+.atomic-tasks .search-input:focus {
+    outline: none;
+    border-color: var(--accent-mint);
+}
+
+.atomic-tasks .status-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.atomic-tasks .status-tab {
+    padding: 5px 11px;
+    border-radius: 7px;
+    background-color: var(--bg-sub);
+    border: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    font-size: 0.76rem;
+    font-weight: 600;
+    transition: all 0.16s ease;
+}
+
+.atomic-tasks .status-tab:hover {
+    color: var(--text-primary);
+}
+
+.atomic-tasks .status-tab.active {
+    background-color: var(--accent-mint-soft);
+    border-color: var(--accent-mint-border);
+    color: var(--accent-mint);
+}
+
+/* ==========================================================================
+   DAFTAR TUGAS / KEGIATAN
+   ========================================================================== */
+.atomic-tasks .task-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.atomic-tasks .task-item {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 13px 14px;
+    border-radius: var(--radius-md);
+    background-color: var(--bg-sub);
+    border: 1px solid var(--border-color);
+    transition: all 0.18s ease;
+}
+
+.atomic-tasks .task-item:hover {
+    border-color: #334155;
+    background-color: #101624;
+}
+
+.atomic-tasks .task-item.completed {
+    opacity: 0.72;
+    border-color: rgba(46, 229, 157, 0.22);
+}
+
+.atomic-tasks .task-left {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    flex: 1;
+    min-width: 0;
+}
+
+.atomic-tasks .task-check-btn {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    border: 2px solid #3B475E;
+    background-color: var(--bg-card);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    margin-top: 2px;
+    transition: all 0.16s ease;
+}
+
+.atomic-tasks .task-check-btn:hover {
+    border-color: var(--accent-mint);
+}
+
+.atomic-tasks .task-check-btn.checked {
+    background-color: var(--accent-mint);
+    border-color: var(--accent-mint);
+    color: var(--accent-mint-text);
+}
+
+.atomic-tasks .task-content {
+    flex: 1;
+    min-width: 0;
+}
+
+.atomic-tasks .task-title {
+    font-size: 0.92rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    word-break: break-word;
+    margin-bottom: 6px;
+}
+
+.atomic-tasks .task-item.completed .task-title {
+    text-decoration: line-through;
+    color: var(--text-secondary);
+}
+
+.atomic-tasks .task-badges {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.atomic-tasks .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 6px;
+    font-size: 0.71rem;
+    font-weight: 600;
+    background-color: var(--bg-card);
+    border: 1px solid var(--border-color);
+    color: var(--text-secondary);
+}
+
+.atomic-tasks .cat-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    display: inline-block;
+}
+
+.atomic-tasks .badge-priority-tinggi {
+    color: #FCA5A5;
+    border-color: rgba(248, 113, 113, 0.35);
+    background-color: rgba(248, 113, 113, 0.1);
+}
+
+.atomic-tasks .badge-priority-sedang {
+    color: #FDE68A;
+    border-color: rgba(251, 191, 36, 0.35);
+    background-color: rgba(251, 191, 36, 0.1);
+}
+
+.atomic-tasks .badge-priority-rendah {
+    color: #7DD3FC;
+    border-color: rgba(56, 189, 248, 0.35);
+    background-color: rgba(56, 189, 248, 0.1);
+}
+
+.atomic-tasks .badge-2min {
+    color: var(--accent-mint);
+    border-color: var(--accent-mint-border);
+    background-color: var(--accent-mint-soft);
+}
+
+.atomic-tasks .task-stacking {
+    margin-top: 6px;
+    font-size: 0.76rem;
+    color: var(--text-secondary);
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.atomic-tasks .task-stacking strong {
+    color: var(--accent-mint);
+    font-weight: 600;
+}
+
+.atomic-tasks .task-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+}
+
+.atomic-tasks .icon-btn {
+    width: 32px;
+    height: 32px;
+    border-radius: 7px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-secondary);
+    background-color: transparent;
+    transition: all 0.16s ease;
+}
+
+.atomic-tasks .icon-btn:hover {
+    background-color: var(--bg-card);
+    color: var(--text-primary);
+}
+
+.atomic-tasks .icon-btn.delete:hover {
+    color: var(--danger);
+    background-color: var(--danger-soft);
+}
+
+.atomic-tasks .empty-state {
+    text-align: center;
+    padding: 32px 16px;
+    border: 1px dashed var(--border-color);
+    border-radius: var(--radius-md);
+    color: var(--text-secondary);
+    font-size: 0.85rem;
+}
+
+/* ==========================================================================
+   KOLOM KANAN: REFLEKSI 1% & RIWAYAT RENCANA
+   ========================================================================== */
+.atomic-tasks .reflection-desc {
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+    margin-top: 3px;
+    margin-bottom: 12px;
+}
+
+.atomic-tasks .reflection-label {
+    display: block;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    margin-bottom: 6px;
+}
+
+.atomic-tasks .reflection-textarea {
+    width: 100%;
+    min-height: 92px;
+    resize: vertical;
+    background-color: var(--bg-sub);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    padding: 11px 12px;
+    font-size: 0.84rem;
+    color: var(--text-primary);
+    margin-bottom: 12px;
+}
+
+.atomic-tasks .reflection-textarea:focus {
+    outline: none;
+    border-color: var(--accent-mint);
+}
+
+.atomic-tasks .reflection-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+}
+
+.atomic-tasks .btn-mint-soft {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 13px;
+    border-radius: var(--radius-sm);
+    background-color: var(--accent-mint-soft);
+    border: 1px solid var(--accent-mint-border);
+    color: var(--accent-mint);
+    font-size: 0.78rem;
+    font-weight: 700;
+    transition: all 0.16s ease;
+}
+
+.atomic-tasks .btn-mint-soft:hover {
+    background-color: rgba(46, 229, 157, 0.22);
+}
+
+/* Riwayat Rencana */
+.atomic-tasks .history-month-subtitle {
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+    margin-top: 2px;
+    margin-bottom: 12px;
+}
+
+.atomic-tasks .history-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.atomic-tasks .history-item {
+    width: 100%;
+    text-align: left;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-sub);
+    border: 1px solid var(--border-color);
+    transition: all 0.16s ease;
+}
+
+.atomic-tasks .history-item:hover {
+    border-color: var(--accent-mint-border);
+    background-color: var(--bg-hover);
+}
+
+.atomic-tasks .history-item.active {
+    border-color: var(--accent-mint);
+    background-color: rgba(46, 229, 157, 0.08);
+}
+
+.atomic-tasks .history-date-title {
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.atomic-tasks .history-date-meta {
+    font-size: 0.73rem;
+    color: var(--text-secondary);
+    margin-top: 2px;
+}
+
+.atomic-tasks .history-badge {
+    font-size: 0.73rem;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 6px;
+    background-color: var(--bg-card);
+    border: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    white-space: nowrap;
+}
+
+.atomic-tasks .history-badge.done {
+    color: var(--accent-mint);
+    border-color: var(--accent-mint-border);
+    background-color: var(--accent-mint-soft);
+}
+
+/* ==========================================================================
+   MODAL DIALOGS (KELOLA JENIS, EDIT TUGAS, KONFIRMASI)
+   ========================================================================== */
+.atomic-tasks .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background-color: rgba(5, 8, 15, 0.78);
+    backdrop-filter: blur(4px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    z-index: 100;
+}
+
+.atomic-tasks .modal-backdrop.open {
+    display: flex;
+}
+
+.atomic-tasks .modal-box {
+    width: 100%;
+    max-width: 480px;
+    background-color: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    padding: 20px;
+    box-shadow: 0 24px 48px rgba(0, 0, 0, 0.6);
+}
+
+.atomic-tasks .modal-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 14px;
+}
+
+.atomic-tasks .modal-title {
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.atomic-tasks .modal-field {
+    margin-bottom: 12px;
+}
+
+.atomic-tasks .modal-label {
+    display: block;
+    font-size: 0.77rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    margin-bottom: 5px;
+}
+
+.atomic-tasks .modal-grid-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+}
+
+.atomic-tasks .modal-footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 16px;
+}
+
+.atomic-tasks .category-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 240px;
+    overflow-y: auto;
+    margin-top: 12px;
+}
+
+.atomic-tasks .category-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 11px;
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-sub);
+    border: 1px solid var(--border-color);
+    font-size: 0.83rem;
+}
+
+.atomic-tasks .color-swatches {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.atomic-tasks .swatch-btn {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    border: 2px solid transparent;
+    transition: transform 0.15s ease;
+}
+
+.atomic-tasks .swatch-btn.selected {
+    border-color: #FFFFFF;
+    transform: scale(1.12);
+}
+
+/* ==========================================================================
+   TOAST NOTIFICATION
+   ========================================================================== */
+.atomic-tasks .toast-container {
+    position: fixed;
+    bottom: 20px;
+    right: 20px;
+    z-index: 150;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-width: 380px;
+}
+
+.atomic-tasks .toast {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 11px 14px;
+    border-radius: var(--radius-md);
+    background-color: var(--bg-card);
+    border: 1px solid var(--accent-mint-border);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    animation: atomic-tasks-slide-up 0.2s ease;
+}
+
+.atomic-tasks .toast.error {
+    border-color: rgba(248, 113, 113, 0.55);
+}
+
+.atomic-tasks .toast-action {
+    padding: 5px 10px;
+    border-radius: 6px;
+    background-color: var(--accent-mint);
+    color: var(--accent-mint-text);
+    font-size: 0.74rem;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+@keyframes atomic-tasks-slide-up {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
+/* ==========================================================================
+   RESPONSIVE BREAKPOINTS
+   ========================================================================== */
+@container atomic-tasks-content (max-width: 960px) {
+    .atomic-tasks .overview-card {
+        grid-template-columns: 1fr;
+    }
+    .atomic-tasks .main-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+@container atomic-tasks-content (max-width: 640px) {
+    .atomic-tasks .form-grid-main {
+        grid-template-columns: 1fr;
+    }
+    .atomic-tasks .form-grid-atomic {
+        grid-template-columns: 1fr;
+    }
+    .atomic-tasks .search-and-cat-row {
+        grid-template-columns: 1fr;
+    }
+    .atomic-tasks .active-date-caption {
+        margin-left: 0;
+        width: 100%;
+    }
+}
+
+@media (max-width: 640px) {
+    .atomic-tasks .modal-grid-2 {
+        grid-template-columns: 1fr;
+    }
+}
+
+.atomic-tasks [hidden] { display: none !important; }
+
+.atomic-tasks .demo-notice {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 16px;
+    padding: 8px 12px;
+    border: 1px solid var(--border, #334155);
+    border-radius: 10px;
+    font-size: 0.8rem;
+}
+
+@media (max-width: 1023px) {
+    .atomic-tasks .toast-container {
+        bottom: calc(80px + env(safe-area-inset-bottom));
+    }
+}

@@ -1,0 +1,311 @@
+<div class="app-container">
+    <section id="demo-notice" class="demo-notice" aria-label="Mode contoh" hidden>
+        <span>Mode contoh</span>
+        <button type="button" id="btn-exit-demo" class="btn-outline">Kembali ke jadwal akun</button>
+    </section>
+    <p id="load-error" role="alert" hidden>Jadwal belum bisa dimuat. Muat ulang halaman untuk mencoba lagi.</p>
+    <!-- HEADER UTAMA -->
+    <header class="top-header">
+        <div class="title-group">
+            <h1 class="app-title">Tugas / Jadwal</h1>
+            <span class="badge-1percent">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"></polyline><polyline points="17 6 23 6 23 12"></polyline></svg>
+                1% Better Everyday
+            </span>
+        </div>
+        <div class="header-actions">
+            <button type="button" id="btn-reset-demo" class="btn-ghost" title="Muat ulang contoh rencana Atomic Habits">
+                Reset Contoh
+            </button>
+            <button type="button" id="btn-clear-all" class="btn-ghost danger" title="Kosongkan semua data tugas">
+                Kosongkan
+            </button>
+        </div>
+    </header>
+
+    <!-- IDENTITAS BERBASIS KEBIASAAN (IDENTITY-BASED HABITS) -->
+    <section class="card identity-card" aria-label="Identitas Berbasis Kebiasaan">
+        <div class="identity-left">
+            <label for="identity-input" class="identity-label">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"></path></svg>
+                Identitas Saya (Identity-Based Habit)
+            </label>
+            <input type="text" id="identity-input" class="identity-input" maxlength="240"
+                placeholder="Contoh: Saya adalah seseorang yang menuntaskan langkah kecil setiap hari...">
+        </div>
+        <div class="identity-votes-box">
+            <div>
+                <div id="identity-votes-count" class="votes-count">0</div>
+                <div class="votes-text">Suara Identitas (Tugas Selesai)</div>
+            </div>
+        </div>
+    </section>
+
+    <!-- CARD ATAS: TANGGAL RENCANA & KETERLAKSANAAN HARIAN -->
+    <section class="card overview-card" aria-label="Navigasi Tanggal dan Keterlaksanaan">
+        <!-- Kiri: Tanggal Rencana -->
+        <div>
+            <label for="plan-date-input" class="date-label">Tanggal rencana</label>
+            <div class="date-controls-row">
+                <input type="date" id="plan-date-input" class="input-date">
+                <button type="button" id="btn-view-date" class="btn-outline">Lihat</button>
+            </div>
+            <div class="quick-day-pills">
+                <button type="button" id="btn-nav-today" class="pill-day active">Hari ini</button>
+                <button type="button" id="btn-nav-tomorrow" class="pill-day">Besok</button>
+                <span id="viewing-date-label" class="active-date-caption"></span>
+            </div>
+        </div>
+
+        <!-- Kanan: Keterlaksanaan Harian & Never Miss Twice -->
+        <div class="sub-card execution-box">
+            <div class="execution-top">
+                <span class="execution-title">Keterlaksanaan harian</span>
+                <div class="streak-badges">
+                    <span id="streak-current-badge" class="streak-pill highlight">Streak: 0 hari</span>
+                    <span id="streak-best-badge" class="streak-pill">Terbaik: 0 hari</span>
+                </div>
+            </div>
+
+            <div class="execution-status-row">
+                <span id="execution-summary-text" class="execution-main-text">Belum ada rencana</span>
+                <span id="execution-percent-text" class="execution-percent">0%</span>
+            </div>
+
+            <div class="progress-track">
+                <div id="execution-progress-fill" class="progress-fill"></div>
+            </div>
+
+            <div id="never-miss-alert" class="never-miss-alert" role="status">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+                <span><strong>Aturan Never Miss Twice:</strong> Kemarin terlewat, cukup tuntaskan 1 tugas kecil hari ini untuk menjaga rantai!</span>
+            </div>
+        </div>
+    </section>
+
+    <!-- GRID UTAMA 2 KOLOM -->
+    <div class="main-grid">
+        <!-- KOLOM KIRI: RENCANA KEGIATAN -->
+        <section class="card left-column" aria-label="Rencana Kegiatan">
+            <div class="section-header" style="margin-bottom: 0;">
+                <div>
+                    <h2 class="section-title">Rencana kegiatan</h2>
+                    <p id="activities-date-subtitle" class="section-subtitle"></p>
+                </div>
+                <div class="section-actions">
+                    <button type="button" id="btn-open-categories" class="btn-outline" style="display:inline-flex;align-items:center;gap:6px;">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"></line><line x1="4" y1="10" x2="4" y2="3"></line><line x1="12" y1="21" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="3"></line><line x1="20" y1="21" x2="20" y2="16"></line><line x1="20" y1="12" x2="20" y2="3"></line><line x1="1" y1="14" x2="7" y2="14"></line><line x1="9" y1="8" x2="15" y2="8"></line><line x1="17" y1="16" x2="23" y2="16"></line></svg>
+                        Kelola jenis
+                    </button>
+                    <button type="button" id="btn-toggle-add-panel" class="btn-mint">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                        Tambah kegiatan
+                    </button>
+                </div>
+            </div>
+
+            <!-- PANEL FORM TAMBAH KEGIATAN (LINTAS TANGGAL: HARI INI / BESOK / PILIH TANGGAL) -->
+            <div id="add-form-panel" class="add-form-panel">
+                <div class="form-panel-header">
+                    <span class="form-panel-title">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+                        Rencanakan Kegiatan Baru
+                    </span>
+                    <button type="button" id="btn-close-add-panel" class="btn-ghost" style="padding:4px 9px;font-size:0.74rem;">Tutup</button>
+                </div>
+
+                <!-- Pemilih Target Tanggal Rencana -->
+                <div class="target-date-bar">
+                    <div class="target-date-buttons">
+                        <span class="target-label">Jadwalkan untuk:</span>
+                        <button type="button" id="btn-target-today" class="btn-target-date">Hari ini</button>
+                        <button type="button" id="btn-target-tomorrow" class="btn-target-date active">Besok</button>
+                        <input type="date" id="target-date-picker" class="input-target-date" aria-label="Pilih tanggal rencana kegiatan">
+                    </div>
+                    <span id="target-date-preview" class="target-preview-badge">Target: Besok</span>
+                </div>
+
+                <form id="add-task-form">
+                    <div class="form-grid-main">
+                        <input type="text" id="new-task-title" maxlength="2000" class="field-input" required autocomplete="off"
+                            placeholder="Apa langkah kecil yang akan dikerjakan?">
+                        <select id="new-task-category" class="field-select" aria-label="Jenis kegiatan"></select>
+                        <select id="new-task-priority" class="field-select" aria-label="Prioritas kegiatan">
+                            <option value="Tinggi">Prioritas: Tinggi</option>
+                            <option value="Sedang" selected>Prioritas: Sedang</option>
+                            <option value="Rendah">Prioritas: Rendah</option>
+                        </select>
+                    </div>
+
+                    <div class="form-grid-atomic">
+                        <label class="checkbox-card">
+                            <input type="checkbox" id="new-task-2min">
+                            <span>⚡ Aturan 2 Menit (&lt; 2 mnt)</span>
+                        </label>
+                        <input type="text" id="new-task-stacking" maxlength="2000" class="field-input" autocomplete="off"
+                            placeholder="Habit Stacking: Setelah [kebiasaan lama], saya akan...">
+                    </div>
+
+                    <div class="form-footer-actions">
+                        <button type="submit" class="btn-mint">Simpan ke Jadwal</button>
+                    </div>
+                </form>
+            </div>
+
+            <!-- TOOLBAR PENCARIAN & FILTER -->
+            <div class="filter-toolbar">
+                <div class="search-and-cat-row">
+                    <div class="search-wrapper">
+                        <span class="search-icon">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+                        </span>
+                        <input type="text" id="search-input" class="search-input" placeholder="Cari kegiatan atau habit stacking...">
+                    </div>
+                    <select id="filter-category-select" class="field-select" style="min-width: 155px;" aria-label="Filter jenis kegiatan"></select>
+                </div>
+
+                <div class="status-tabs" role="tablist" aria-label="Status kegiatan">
+                    <button type="button" role="tab" class="status-tab active" data-status="all">Semua</button>
+                    <button type="button" role="tab" class="status-tab" data-status="active">Aktif</button>
+                    <button type="button" role="tab" class="status-tab" data-status="completed">Selesai</button>
+                    <button type="button" role="tab" class="status-tab" data-status="twominute">⚡ &lt; 2 Menit</button>
+                </div>
+            </div>
+
+            <!-- DAFTAR KEGIATAN -->
+            <div id="task-list-container" class="task-list"></div>
+        </section>
+
+        <!-- KOLOM KANAN: REFLEKSI 1% & RIWAYAT RENCANA -->
+        <aside class="right-column">
+            <!-- Refleksi 1% Lebih Produktif Setiap Hari -->
+            <section class="card" aria-label="Refleksi 1% Lebih Produktif">
+                <h2 class="section-title">1% lebih produktif setiap hari</h2>
+                <p class="reflection-desc">Pilih satu langkah kecil yang akan kamu lakukan besok.</p>
+
+                <form id="reflection-form">
+                    <label for="reflection-textarea" class="reflection-label">Langkah perbaikan</label>
+                    <textarea id="reflection-textarea" maxlength="2000" class="reflection-textarea"
+                        placeholder="Contoh: Siapkan pakaian olahraga dan botol minum di samping tempat tidur malam ini..."></textarea>
+
+                    <div class="reflection-buttons">
+                        <button type="button" id="btn-reflection-to-tomorrow" class="btn-mint-soft">
+                            + Jadikan Kegiatan Besok
+                        </button>
+                        <button type="submit" class="btn-outline">Simpan refleksi</button>
+                    </div>
+                </form>
+            </section>
+
+            <!-- Riwayat Rencana -->
+            <section class="card" aria-label="Riwayat Rencana Bulanan">
+                <h2 class="section-title">Riwayat rencana</h2>
+                <p id="history-month-label" class="history-month-subtitle"></p>
+                <div id="history-list-container" class="history-list"></div>
+            </section>
+        </aside>
+    </div>
+</div>
+
+<!-- MODAL 1: KELOLA JENIS (KATEGORI) -->
+<div id="modal-categories" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-cat-title">
+    <div class="modal-box">
+        <div class="modal-header">
+            <h3 id="modal-cat-title" class="modal-title">Kelola jenis kegiatan</h3>
+            <button type="button" id="btn-close-cat-modal" class="icon-btn" aria-label="Tutup">✕</button>
+        </div>
+        <form id="add-category-form">
+            <div class="modal-field">
+                <label for="new-cat-name" class="modal-label">Nama jenis baru</label>
+                <input type="text" id="new-cat-name" maxlength="60" class="field-input" required placeholder="Misal: Ibadah, Olahraga, Proyek...">
+            </div>
+            <div class="modal-field" style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+                <div>
+                    <span class="modal-label" style="margin-bottom:4px;">Warna titik indikator</span>
+                    <div id="cat-color-swatches" class="color-swatches"></div>
+                </div>
+                <button type="submit" class="btn-mint" style="padding:8px 14px;">+ Tambah</button>
+            </div>
+        </form>
+        <div id="category-manage-list" class="category-list"></div>
+    </div>
+</div>
+
+<!-- MODAL 2: EDIT KEGIATAN (TERMASUK PINDAH TANGGAL) -->
+<div id="modal-edit-task" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-edit-title">
+    <div class="modal-box">
+        <div class="modal-header">
+            <h3 id="modal-edit-title" class="modal-title">Edit kegiatan</h3>
+            <button type="button" id="btn-close-edit-modal" class="icon-btn" aria-label="Tutup">✕</button>
+        </div>
+        <form id="edit-task-form">
+                <a id="task-details-link" class="btn-outline" href="/tasks/details" hidden>Detail kegiatan</a>
+            <input type="hidden" id="edit-task-id">
+            <input type="hidden" id="edit-task-origin-date">
+
+            <div class="modal-field">
+                <label for="edit-task-title" class="modal-label">Nama kegiatan</label>
+                <input type="text" id="edit-task-title" maxlength="2000" class="field-input" required>
+            </div>
+
+            <div class="modal-field">
+                <label class="modal-label">Tanggal rencana</label>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+                    <button type="button" id="btn-edit-today" class="btn-target-date">Hari ini</button>
+                    <button type="button" id="btn-edit-tomorrow" class="btn-target-date">Besok</button>
+                    <input type="date" id="edit-task-date" class="input-target-date" style="flex:1;min-width:135px;padding:6px 10px;" required>
+                </div>
+            </div>
+
+            <div class="modal-grid-2 modal-field">
+                <div>
+                    <label for="edit-task-category" class="modal-label">Jenis kegiatan</label>
+                    <select id="edit-task-category" class="field-select"></select>
+                </div>
+                <div>
+                    <label for="edit-task-priority" class="modal-label">Prioritas</label>
+                    <select id="edit-task-priority" class="field-select">
+                        <option value="Tinggi">Tinggi</option>
+                        <option value="Sedang">Sedang</option>
+                        <option value="Rendah">Rendah</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="modal-field">
+                <label class="checkbox-card" style="width:100%;">
+                    <input type="checkbox" id="edit-task-2min">
+                    <span>⚡ Aturan 2 Menit (&lt; 2 menit)</span>
+                </label>
+            </div>
+
+            <div class="modal-field">
+                <label for="edit-task-stacking" class="modal-label">Habit Stacking (Opsional)</label>
+                <input type="text" id="edit-task-stacking" maxlength="2000" class="field-input" placeholder="Setelah [kebiasaan lama], saya akan...">
+            </div>
+
+            <div class="modal-footer">
+                <button type="button" id="btn-cancel-edit-modal" class="btn-outline">Batal</button>
+                <button type="submit" class="btn-mint">Simpan perubahan</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- MODAL 3: KONFIRMASI -->
+<div id="modal-confirm" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-confirm-title">
+    <div class="modal-box" style="max-width: 400px;">
+        <div class="modal-header">
+            <h3 id="modal-confirm-title" class="modal-title">Konfirmasi</h3>
+            <button type="button" id="btn-close-confirm-modal" class="icon-btn" aria-label="Tutup">✕</button>
+        </div>
+        <p id="modal-confirm-message" style="font-size:0.85rem;color:var(--text-secondary);line-height:1.55;"></p>
+        <div class="modal-footer">
+            <button type="button" id="btn-cancel-confirm" class="btn-outline">Batal</button>
+            <button type="button" id="btn-accept-confirm" class="btn-mint" style="background-color:var(--danger);color:#1F0505;box-shadow:none;">Ya, Lanjutkan</button>
+        </div>
+    </div>
+</div>
+
+<!-- TOAST CONTAINER -->
+<div id="toast-container" class="toast-container" aria-live="polite"></div>

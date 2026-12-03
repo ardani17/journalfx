@@ -22,6 +22,7 @@ model User {
   googleSubject String  @unique
   timezone     String   @default("Asia/Jakarta")
   locale       String   @default("id") // "id" | "en"
+  taskIdentity String?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -696,6 +697,12 @@ enum DailyActivityStatus {
   NOT_COMPLETED
 }
 
+enum DailyActivityPriority {
+  HIGH
+  MEDIUM
+  LOW
+}
+
 model DailyPlan {
   id         String   @id @default(cuid())
   userId     String
@@ -714,6 +721,7 @@ model DailyActivityType {
   user       User              @relation(fields: [userId], references: [id], onDelete: Cascade)
   name       String
   kind       DailyActivityKind
+  color      String            @default("#94A3B8")
   archivedAt DateTime?
 
   activities DailyActivity[]
@@ -734,6 +742,10 @@ model DailyActivity {
   strategy        Strategy?           @relation(fields: [strategyId], references: [id], onDelete: SetNull)
   entryConditions String?
   status          DailyActivityStatus @default(PENDING)
+  priority        DailyActivityPriority @default(MEDIUM)
+  isTwoMinute     Boolean             @default(false)
+  habitStacking   String?
+  movedAt         DateTime?
   actualNotes     String?
   createdAt       DateTime            @default(now())
 
