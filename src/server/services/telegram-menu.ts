@@ -190,8 +190,11 @@ export async function handleTelegramMessage(chatId: string, text: string) {
 
 export async function handleTelegramMenuCallback(chatId: string, id: string, data: string) {
   const now = new Date();
+  const answer = async (text: string, alert = false) => {
+    if (!await answerTelegramCallback(id, text, alert)) await sendTelegramText(chatId, text);
+  };
   const answerAndShow = async (render: () => Promise<void>, text?: string) => {
-    const [, screen] = await Promise.allSettled([answerTelegramCallback(id, text), render()]);
+    const [, screen] = await Promise.allSettled([text ? answer(text) : answerTelegramCallback(id), render()]);
     if (screen.status === "rejected") await sendTelegramText(chatId, retryMessage);
   };
 
@@ -204,12 +207,12 @@ export async function handleTelegramMenuCallback(chatId: string, id: string, dat
 
     const destination = await linkedDestination(chatId);
     if (!destination) {
-      await answerTelegramCallback(id, connectMessage, true);
+      await answer(connectMessage, true);
       return;
     }
     const callback = readCallback(destination, data);
     if (!callback) {
-      await answerTelegramCallback(id, unavailableMessage, true);
+      await answer(unavailableMessage, true);
       return;
     }
     if (callback.expiresAt <= now.getTime()) {
@@ -230,15 +233,15 @@ export async function handleTelegramMenuCallback(chatId: string, id: string, dat
     }));
     const label = outcome === "completed" ? "Tugas ditandai selesai."
       : outcome === "already-completed" ? "Tugas sudah selesai." : unavailableMessage;
-    const [answer, screen] = await Promise.allSettled([
+    const [acknowledgement, screen] = await Promise.allSettled([
       answerTelegramCallback(id, label, outcome === "not-available"),
       outcome === "completed" ? showTasks(destination, now) : undefined,
     ]);
-    if (screen.status === "rejected" || answer.status === "rejected" || !answer.value) {
+    if (screen.status === "rejected" || acknowledgement.status === "rejected" || !acknowledgement.value) {
       const message = screen.status === "rejected" ? `${label}\nDaftar tugas gagal dimuat. Buka kembali Tugas Hari Ini.` : label;
       await reply(destination, message).catch(() => {});
     }
   } catch {
-    if (!await answerTelegramCallback(id, retryMessage, true)) await sendTelegramText(chatId, retryMessage);
+    await answer(retryMessage, true);
   }
 }

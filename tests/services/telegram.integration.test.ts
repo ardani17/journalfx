@@ -98,6 +98,26 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("Telegram linking and outbound
     }));
   }
 
+  it("rejects stale schedules without discarding an explicit opt-out", async () => {
+    const user = await createUser();
+    const put = (data: object) => {
+      vi.mocked(requireUser).mockResolvedValueOnce(user);
+      return updatePreferences(new Request("https://example.test/api/notifications/channels", {
+        method: "PUT", body: JSON.stringify(data),
+      }));
+    };
+    const expectedSchedule = { reminderMorning: "08:00", reminderNoon: "12:00", reminderNight: "20:00" };
+    expect((await put({ quietStartHour: null })).status).toBe(400);
+    expect((await put({ quietEndHour: false })).status).toBe(400);
+    expect((await put({ ...expectedSchedule, reminderNoon: "12:30", reminderEnabled: true, expectedSchedule })).status).toBe(200);
+    const stale = { ...expectedSchedule, reminderMorning: "07:30", expectedSchedule };
+    expect((await put(stale)).status).toBe(409);
+    const response = await put({ ...stale, reminderEnabled: false });
+    expect(response.status).toBe(200);
+    expect((await response.json()).data).toMatchObject({ reminderEnabled: false, reminderNoon: "12:30", scheduleConflict: true });
+    expect(await channelConfig(user.id)).toMatchObject({ reminderEnabled: false, reminderMorning: "08:00", reminderNoon: "12:30" });
+  });
+
   it("binds only private authenticated Start updates and permits one owner for each chat", async () => {
     const [alice, bob] = await Promise.all([createUser(), createUser()]);
     const chat = randomInt(100_000_000, 2_147_483_646);

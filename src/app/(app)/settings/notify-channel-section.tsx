@@ -113,19 +113,24 @@ export function NotifyChannelSection({ userId, initial }: { userId: string; init
     const patch = Object.fromEntries(independentFields.filter((key) => (
       cfg[key] !== saved[key] && (!onlyOptOut || cfg[key] === false)
     )).map((key) => [key, cfg[key]]));
-    if (!onlyOptOut && scheduleChanged) Object.assign(patch, { reminderMorning, reminderNoon, reminderNight });
+    if (!onlyOptOut && scheduleChanged) Object.assign(patch, {
+      reminderMorning, reminderNoon, reminderNight,
+      expectedSchedule: Object.fromEntries(reminderKeys.map((key) => [key, saved[key]])),
+    });
     if (Object.keys(patch).length === 0) return;
 
     setPending("save");
     try {
-      const updated = await channelRequest<ChannelConfig>(CHANNEL_ENDPOINT, {
+      const { scheduleConflict, ...updated } = await channelRequest<ChannelConfig & { scheduleConflict?: boolean }>(CHANNEL_ENDPOINT, {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(patch),
       });
       setSaved(updated);
       setCfg(updated);
-      setMsg(onlyOptOut ? "Penonaktifan tersimpan. Perubahan lain tidak disimpan karena jam tidak valid." : "Pengaturan notifikasi tersimpan.");
+      setMsg(scheduleConflict ? "Penonaktifan tersimpan. Perubahan lain tidak disimpan karena jadwal telah berubah."
+        : onlyOptOut ? "Penonaktifan tersimpan. Perubahan lain tidak disimpan karena jam tidak valid."
+        : "Pengaturan notifikasi tersimpan.");
     } catch (error) {
       setError(error instanceof Error ? error.message : "Gagal menyimpan pengaturan.");
     } finally {
@@ -196,14 +201,14 @@ export function NotifyChannelSection({ userId, initial }: { userId: string; init
         <form onSubmit={save} className="space-y-3" noValidate={optingOut}>
           <div className="grid gap-3 sm:grid-cols-3">
             <Field label="Jam Tenang Mulai" htmlFor="nc-qs">
-              <Input id="nc-qs" type="number" min="0" max="23" required value={cfg.quietStartHour} onChange={(e) => setCfg({ ...cfg, quietStartHour: e.target.value === "" ? "" : e.target.valueAsNumber })} />
+              <Input id="nc-qs" type="number" min="0" max="23" required disabled={pending === "save"} value={cfg.quietStartHour} onChange={(e) => setCfg({ ...cfg, quietStartHour: e.target.value === "" ? "" : e.target.valueAsNumber })} />
             </Field>
             <Field label="Jam Tenang Selesai" htmlFor="nc-qe">
-              <Input id="nc-qe" type="number" min="0" max="23" required value={cfg.quietEndHour} onChange={(e) => setCfg({ ...cfg, quietEndHour: e.target.value === "" ? "" : e.target.valueAsNumber })} />
+              <Input id="nc-qe" type="number" min="0" max="23" required disabled={pending === "save"} value={cfg.quietEndHour} onChange={(e) => setCfg({ ...cfg, quietEndHour: e.target.value === "" ? "" : e.target.valueAsNumber })} />
             </Field>
             <div className="flex items-end">
               <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-line-soft bg-panel-2/50 px-3 py-2.5 text-xs text-muted">
-                <input type="checkbox" checked={cfg.isActive} onChange={(e) => setCfg({ ...cfg, isActive: e.target.checked })} className="h-4 w-4 accent-[#22e69a]" />
+                <input type="checkbox" disabled={pending === "save"} checked={cfg.isActive} onChange={(e) => setCfg({ ...cfg, isActive: e.target.checked })} className="h-4 w-4 accent-[#22e69a]" />
                 Aktifkan notifikasi Telegram
               </label>
             </div>
@@ -211,7 +216,7 @@ export function NotifyChannelSection({ userId, initial }: { userId: string; init
           <fieldset className="space-y-2 rounded-lg border border-line-soft px-3 pb-3" aria-describedby="nc-reminder-hint">
             <legend className="px-1 text-sm font-medium">Pengingat Harian</legend>
             <label className="flex w-fit cursor-pointer items-center gap-2.5 text-xs text-muted">
-              <input type="checkbox" checked={cfg.reminderEnabled} onChange={(e) => setCfg({ ...cfg, reminderEnabled: e.target.checked })} className="h-4 w-4 accent-[#22e69a]" />
+              <input type="checkbox" disabled={pending === "save"} checked={cfg.reminderEnabled} onChange={(e) => setCfg({ ...cfg, reminderEnabled: e.target.checked })} className="h-4 w-4 accent-[#22e69a]" />
               Aktifkan pengingat jurnal dan tugas
             </label>
             <p id="nc-reminder-hint" className="text-xs text-muted">
@@ -221,7 +226,7 @@ export function NotifyChannelSection({ userId, initial }: { userId: string; init
             <div className="grid gap-3 sm:grid-cols-3">
               {reminderFields.map(([key, label]) => (
                 <Field key={key} label={label} htmlFor={`nc-${key}`}>
-                  <Input id={`nc-${key}`} type="time" required value={cfg[key]} onChange={(e) => setCfg({ ...cfg, [key]: e.target.value })} />
+                  <Input id={`nc-${key}`} type="time" required disabled={pending === "save"} value={cfg[key]} onChange={(e) => setCfg({ ...cfg, [key]: e.target.value })} />
                 </Field>
               ))}
             </div>

@@ -86,6 +86,18 @@ it("sends fresh weekly totals before the ACK finishes without scanning opening b
   expect(sent).toHaveBeenCalledWith(expect.stringContaining(`P&L terealisasi ${fmtUSDdelta(expected.realizedPnl)}\nJumlah transaksi 1`));
 });
 
+it("sends pairing instructions in chat when Telegram rejects a callback alert", async () => {
+  db.notificationChannel.findUnique.mockResolvedValue(null);
+  const send = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async (url) => url.endsWith("/answerCallbackQuery")
+    ? Response.json({ ok: false }, { status: 400 }) : ack());
+  vi.stubGlobal("fetch", send);
+  expect((await click("stale-button")).ok).toBe(true);
+  expect(send.mock.calls.map(([url, init]) => [url.split("/").at(-1), JSON.parse(String(init.body)).text])).toEqual([
+    ["answerCallbackQuery", expect.stringContaining("Hubungkan Telegram")],
+    ["sendMessage", expect.stringContaining("Hubungkan Telegram")],
+  ]);
+});
+
 it("waits for task commit before reporting completion and preserves the outcome on a failed ACK", async () => {
   const commit = Promise.withResolvers<void>();
   db.$transaction.mockImplementationOnce(async (run) => {

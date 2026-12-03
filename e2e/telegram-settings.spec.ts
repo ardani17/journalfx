@@ -76,6 +76,9 @@ test("preserves the verified Telegram connection and saves reminder settings", a
       { reminderMorning: "12:00", reminderNoon: "12:00", reminderNight: "20:00" },
       { reminderMorning: "13:00", reminderNoon: "12:00", reminderNight: "20:00" },
       { timezone: "UTC" },
+      { quietStartHour: null },
+      { quietStartHour: "" },
+      { quietEndHour: false },
     ]) {
       expect((await page.request.put(endpoint, { data: schedule })).status()).toBe(400);
     }
@@ -91,7 +94,8 @@ test("preserves the verified Telegram connection and saves reminder settings", a
     await expect(stale.getByRole("checkbox", { name: "Aktifkan pengingat jurnal dan tugas" })).toBeChecked();
     await enabled.uncheck();
     await morning.fill("07:15");
-    await save(page, { reminderEnabled: false, reminderMorning: "07:15", reminderNoon: "12:15", reminderNight: "20:45" });
+    const previousSchedule = { reminderMorning: "07:30", reminderNoon: "12:15", reminderNight: "20:45" };
+    await save(page, { ...previousSchedule, reminderEnabled: false, reminderMorning: "07:15", expectedSchedule: previousSchedule });
     await expect(page.getByText("Pengaturan notifikasi tersimpan.")).toBeVisible();
     await stale.getByLabel("Jam Tenang Mulai", { exact: true }).fill("21");
     await save(stale, { quietStartHour: 21 });
@@ -99,6 +103,20 @@ test("preserves the verified Telegram connection and saves reminder settings", a
     await expect(stale.getByLabel("Pagi", { exact: true })).toHaveValue("07:15");
     await stale.close();
 
+    await enabled.check();
+    await save(page, { reminderEnabled: true });
+    await expect(page.getByText("Pengaturan notifikasi tersimpan.")).toBeVisible();
+    const baseline = { ...previousSchedule, reminderMorning: "07:15" };
+    const newer = { ...baseline, reminderNoon: "12:30" };
+    await expect(await page.request.put(endpoint, { data: newer })).toBeOK();
+    await morning.fill("07:20");
+    await page.getByRole("button", { name: "Simpan Pengaturan" }).click();
+    await expect(page.getByRole("alert")).toContainText("Jadwal pengingat telah berubah.");
+    await enabled.uncheck();
+    await save(page, { ...baseline, reminderEnabled: false, reminderMorning: "07:20", expectedSchedule: baseline });
+    await expect(page.getByRole("status").filter({ hasText: "jadwal telah berubah" })).toBeVisible();
+    await expect(noon).toHaveValue("12:30");
+    await expect(morning).toHaveValue("07:15");
     await enabled.check();
     await save(page, { reminderEnabled: true });
     await expect(page.getByText("Pengaturan notifikasi tersimpan.")).toBeVisible();
@@ -118,7 +136,7 @@ test("preserves the verified Telegram connection and saves reminder settings", a
     await expect(config).toBeOK();
     expect(await config.json()).toMatchObject({ ok: true, data: {
       telegramChatId: chatId, isActive: false, quietStartHour: 21, quietEndHour: 7, timezone: "Asia/Makassar",
-      reminderEnabled: false, reminderMorning: "07:15", reminderNoon: "12:15", reminderNight: "20:45",
+      reminderEnabled: false, reminderMorning: "07:15", reminderNoon: "12:30", reminderNight: "20:45",
     } });
     await page.screenshot({ path: testInfo.outputPath("telegram-verified-desktop.png") });
     await page.setViewportSize({ width: 390, height: 844 });

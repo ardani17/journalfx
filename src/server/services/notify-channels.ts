@@ -59,12 +59,27 @@ export async function channelConfig(userId: string): Promise<ChannelConfig> {
   };
 }
 
-export async function updateChannel(userId: string, data: Partial<Preferences>) {
-  await prisma.notificationChannel.upsert({
-    where: { userId },
-    create: { userId, ...data },
-    update: data,
-  });
+export type ReminderSchedule = Pick<Preferences, "reminderMorning" | "reminderNoon" | "reminderNight">;
+
+export async function updateChannel(userId: string, data: Partial<Preferences>, expectedSchedule?: ReminderSchedule) {
+  if (expectedSchedule) {
+    const { count } = await prisma.notificationChannel.updateMany({ where: { userId, ...expectedSchedule }, data });
+    if (!count) {
+      const matchesDefaults = (Object.keys(expectedSchedule) as (keyof ReminderSchedule)[])
+        .every((key) => expectedSchedule[key] === DEFAULT_PREFERENCES[key]);
+      if (!matchesDefaults || !(await prisma.notificationChannel.createMany({ data: { userId, ...data }, skipDuplicates: true })).count) {
+        const optOut = { ...(data.isActive === false && { isActive: false }),
+          ...(data.reminderEnabled === false && { reminderEnabled: false }) };
+        if (Object.keys(optOut).length) {
+          await prisma.notificationChannel.upsert({ where: { userId }, create: { userId, ...optOut }, update: optOut });
+          return { ...await channelConfig(userId), scheduleConflict: true };
+        }
+        throw new ApiError(409, "Jadwal pengingat telah berubah. Muat ulang halaman sebelum menyimpan jadwal.");
+      }
+    }
+  } else {
+    await prisma.notificationChannel.upsert({ where: { userId }, create: { userId, ...data }, update: data });
+  }
   return channelConfig(userId);
 }
 
