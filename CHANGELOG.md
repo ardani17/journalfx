@@ -8,6 +8,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/) / releases are tagged `v
 
 ## [Unreleased]
 
+## [1.4.9] — 2026-12-03
+
 ### Added
 
 - Simulate a target balance with adjustable trade risk, win rate, fees, and withdrawals. Compare outcomes and milestone estimates, and save or reactivate Monte Carlo scenarios in Roadmap.
