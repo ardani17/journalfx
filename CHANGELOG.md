@@ -8,6 +8,24 @@ Format: [Keep a Changelog](https://keepachangelog.com/) / releases are tagged `v
 
 ## [Unreleased]
 
+### Added
+
+- Simulate a target balance with adjustable trade risk, win rate, fees, and withdrawals. Compare outcomes and milestone estimates, and save or reactivate Monte Carlo scenarios in Roadmap.
+- Use the Atomic Habits planner to track daily activities, identity, habit stacking, streaks, and reflections. Turn a reflection into a next-day task or try the planner with example data without changing account records.
+
+### Fixed
+
+- Keep task creation retries tied to the original date after a move, preserve move feedback, and exclude future activities from current habit statistics.
+- Sample historical Monte Carlo trades by close date and exclude future trades and ledger entries. Run goal projections in the browser instead of on the server.
+
+### Security
+
+- Reject Roadmap writes from stale account views and reload private tabs on logout. Limit attachment uploads and filename metadata, and restrict database integration tests to local test databases.
+
+### Database
+
+- Upgrade Next.js to 16.5 and Prisma to 7.10. Apply the committed PostgreSQL migrations for Roadmap, tasks, and attachment deletion. Back up the database and drain old application instances before migrating; see [DATABASE.md](DATABASE.md) for cutover and rollback guidance.
+
 ## [1.4.8] — 2026-11-21
 
 ### Added
