@@ -111,7 +111,7 @@ test("preserves the verified Telegram connection and saves reminder settings", a
     await expect(await page.request.put(endpoint, { data: newer })).toBeOK();
     await morning.fill("07:20");
     await page.getByRole("button", { name: "Simpan Pengaturan" }).click();
-    await expect(page.getByRole("alert")).toContainText("Jadwal pengingat telah berubah.");
+    await expect(page.getByRole("alert").filter({ hasText: "Jadwal pengingat telah berubah." })).toBeVisible();
     await enabled.uncheck();
     await save(page, { ...baseline, reminderEnabled: false, reminderMorning: "07:20", expectedSchedule: baseline });
     await expect(page.getByRole("status").filter({ hasText: "jadwal telah berubah" })).toBeVisible();
