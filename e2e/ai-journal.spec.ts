@@ -2,15 +2,14 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { expect, test, type Page } from "@playwright/test";
-import { PrismaClient } from "@prisma/client";
+import { createPrismaClient } from "../prisma/client";
 import { AI_JOURNAL_PROVIDER_TIMEOUT_MS } from "../src/lib/ai-journal";
 import { SESSION_COOKIE, signSession } from "../src/lib/session";
-import { requireLocalTestDatabase } from "./test-database";
 
 const mode = process.env.AI_JOURNAL_E2E_MODE ?? "mock";
 const liveResponseTimeout = AI_JOURNAL_PROVIDER_TIMEOUT_MS + 15_000;
 if (mode === "live") test.describe.configure({ timeout: 2 * liveResponseTimeout + 30_000 });
-const db = new PrismaClient();
+const db = createPrismaClient();
 const fixtureIds: string[] = [];
 let mockProvider: Server | undefined;
 let providerGate: ReturnType<typeof Promise.withResolvers<void>> | undefined;
@@ -19,7 +18,6 @@ let longReport = false;
 const seenExports: { metrics: { netPnlUsd: string }; coverage: { withJournal: number } }[] = [];
 
 test.beforeAll(async () => {
-  requireLocalTestDatabase();
   if (mode !== "mock") return;
 
   const server = createServer(async (request, response) => {

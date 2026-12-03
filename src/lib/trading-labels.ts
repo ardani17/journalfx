@@ -1,4 +1,4 @@
-import type { AttachmentKind, ExecutionKind, TradeDirection, TradeStatus, WithdrawalStatus } from "@prisma/client";
+import type { AttachmentKind, ExecutionKind, TradeDirection, TradeStatus, WithdrawalStatus } from "@/generated/prisma/client";
 
 export const tradeDirectionLabel = { LONG: "Beli", SHORT: "Jual" } satisfies Record<TradeDirection, string>;
 

@@ -36,11 +36,36 @@ export function Header({
     return () => document.removeEventListener("mousedown", handler);
   }, []);
 
+  useEffect(() => {
+    const reloadPrivatePage = () => {
+      document.body.hidden = true;
+      window.location.reload();
+    };
+    const onLogout = (event: StorageEvent) => {
+      if (event.key === "journalfx-logout" && event.newValue !== null) reloadPrivatePage();
+    };
+    const onPageRestore = (event: PageTransitionEvent) => {
+      if (event.persisted) reloadPrivatePage();
+    };
+    window.addEventListener("storage", onLogout);
+    window.addEventListener("pageshow", onPageRestore);
+    return () => {
+      window.removeEventListener("storage", onLogout);
+      window.removeEventListener("pageshow", onPageRestore);
+    };
+  }, []);
+
   async function logout() {
     setLogoutError(false);
     try {
       const response = await fetch("/api/auth/logout", { method: "POST" });
       if (response.ok) {
+        document.body.hidden = true;
+        try {
+          localStorage.setItem("journalfx-logout", crypto.randomUUID());
+        } catch {
+          // Storage can be unavailable; logout has already succeeded.
+        }
         window.location.replace("/login");
         return;
       }

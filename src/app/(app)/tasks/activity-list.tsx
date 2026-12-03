@@ -16,7 +16,8 @@ import { PlanForm, RealizationForm, statusLabels, useTaskMutation } from "./task
 
 const statusTones = { PENDING: "neutral", COMPLETED: "success", NOT_COMPLETED: "danger" } as const;
 
-export function ActivityList({ date, activities, strategies, types, defaultTypeId }: {
+export function ActivityList({ accountId, date, activities, strategies, types, defaultTypeId }: {
+  accountId: string;
   date: string;
   activities: TaskActivity[];
   strategies: StrategyOption[];
@@ -45,21 +46,22 @@ export function ActivityList({ date, activities, strategies, types, defaultTypeI
         </div>
       </CardHeader>
       <CardContent className="space-y-3">
-        {adding && <PlanForm date={date} strategies={strategies} types={types} defaultTypeId={defaultTypeId} onClose={() => setAdding(false)} />}
+        {adding && <PlanForm accountId={accountId} date={date} strategies={strategies} types={types} defaultTypeId={defaultTypeId} onClose={() => setAdding(false)} />}
         {activities.length > 0 && (
           <ul className="divide-y divide-line">
             {activities.map((activity) => (
-              <ActivityRow key={activity.id} date={date} activity={activity} strategies={strategies} types={types} />
+              <ActivityRow key={activity.id} accountId={accountId} date={date} activity={activity} strategies={strategies} types={types} />
             ))}
           </ul>
         )}
       </CardContent>
-      {managing && <ActivityTypeManager types={types} onClose={() => setManaging(false)} />}
+      {managing && <ActivityTypeManager accountId={accountId} types={types} onClose={() => setManaging(false)} />}
     </Card>
   );
 }
 
-function ActivityRow({ date, activity, strategies, types }: {
+function ActivityRow({ accountId, date, activity, strategies, types }: {
+  accountId: string;
   date: string;
   activity: TaskActivity;
   strategies: StrategyOption[];
@@ -84,8 +86,8 @@ function ActivityRow({ date, activity, strategies, types }: {
           {activity.actualNotes && <ActivityDetail label="Realisasi" text={activity.actualNotes} />}
         </dl>
       )}
-      {mode === "edit" && <PlanForm date={date} activity={activity} strategies={strategies} types={types} onClose={close} />}
-      {mode === "realization" && <RealizationForm activity={activity} onClose={close} />}
+      {mode === "edit" && <PlanForm accountId={accountId} date={date} activity={activity} strategies={strategies} types={types} onClose={close} />}
+      {mode === "realization" && <RealizationForm accountId={accountId} activity={activity} onClose={close} />}
       {(mode === null || mode === "delete") && (
         <div className="flex flex-wrap items-center gap-1">
           <Button variant="secondary" size="sm" onClick={() => setMode("realization")}>Catat realisasi</Button>
@@ -93,7 +95,7 @@ function ActivityRow({ date, activity, strategies, types }: {
           <Button variant="ghost" size="sm" onClick={() => setMode("delete")}>Hapus</Button>
         </div>
       )}
-      {mode === "delete" && <DeleteActivityDialog id={activity.id} onClose={close} />}
+      {mode === "delete" && <DeleteActivityDialog accountId={accountId} id={activity.id} onClose={close} />}
     </li>
   );
 }
@@ -107,8 +109,8 @@ function ActivityDetail({ label, text }: { label: string; text: string }) {
   );
 }
 
-function DeleteActivityDialog({ id, onClose }: { id: string; onClose: () => void }) {
-  const { save, pending, error } = useTaskMutation();
+function DeleteActivityDialog({ accountId, id, onClose }: { accountId: string; id: string; onClose: () => void }) {
+  const { save, pending, error } = useTaskMutation(accountId);
   return (
     <Dialog open={true} dismissible={!pending} onClose={onClose} title="Hapus kegiatan?">
       <p className="mb-3 text-sm text-muted">Rencana dan catatan realisasi kegiatan ini akan dihapus.</p>

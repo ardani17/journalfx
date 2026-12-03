@@ -9,6 +9,7 @@ export const renameActivityTypeSchema = z.object({
 });
 export const createActivityTypeSchema = renameActivityTypeSchema.extend({
   kind: activityKindSchema,
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
 });
 
 const planFields = z.object({
@@ -16,7 +17,10 @@ const planFields = z.object({
   typeId: activityTypeIdSchema.nullish(),
   kind: activityKindSchema.optional(),
   strategyId: z.string().min(1).max(100).nullish(),
-  entryConditions: optionalText,
+  entryConditions: optionalText.optional(),
+  priority: z.enum(["HIGH", "MEDIUM", "LOW"]).optional(),
+  isTwoMinute: z.boolean().optional(),
+  habitStacking: optionalText.optional(),
 });
 
 export const createActivitySchema = planFields.extend({
@@ -25,11 +29,15 @@ export const createActivitySchema = planFields.extend({
 });
 
 export const updateActivitySchema = z.discriminatedUnion("section", [
-  planFields.extend({ section: z.literal("plan") }),
+  planFields.extend({ section: z.literal("plan"), date: taskDateSchema.optional() }),
   z.object({
     section: z.literal("realization"),
     status: z.enum(["PENDING", "COMPLETED", "NOT_COMPLETED"]),
     actualNotes: optionalText,
+  }),
+  z.object({
+    section: z.literal("completion"),
+    completed: z.boolean(),
   }),
 ]);
 
@@ -38,6 +46,14 @@ export const taskReflectionSchema = z.object({
   reflection: optionalText,
 });
 
+export const taskIdentitySchema = z.object({ identity: z.string().max(240) });
+export const reflectionActivitySchema = z.object({
+  date: taskDateSchema,
+  requestId: z.uuid(),
+  reflection: z.string().trim().min(1).max(2000),
+});
+
 export type CreateActivity = z.infer<typeof createActivitySchema>;
 export type UpdateActivity = z.infer<typeof updateActivitySchema>;
 export type TaskReflection = z.infer<typeof taskReflectionSchema>;
+export type ReflectionActivity = z.infer<typeof reflectionActivitySchema>;

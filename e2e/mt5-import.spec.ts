@@ -1,11 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Locator } from "@playwright/test";
-import { PrismaClient } from "@prisma/client";
+import { createPrismaClient } from "../prisma/client";
 import { SESSION_COOKIE, signSession } from "../src/lib/session";
-import { requireLocalTestDatabase } from "./test-database";
 
-const prisma = new PrismaClient();
-test.beforeAll(requireLocalTestDatabase);
+const prisma = createPrismaClient();
 test.afterAll(() => prisma.$disconnect());
 
 test("imports MT5 from Journal and Settings with localized feedback", async ({ page, baseURL }) => {

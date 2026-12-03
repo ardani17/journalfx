@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import { PrismaClient } from "@prisma/client";
+import { createPrismaClient } from "../prisma/client";
 import { SESSION_COOKIE, signSession } from "../src/lib/session";
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 async function createJournal() {
   return prisma.$transaction(async (tx) => {

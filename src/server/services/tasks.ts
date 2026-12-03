@@ -1,7 +1,7 @@
-import type { Prisma } from "@prisma/client";
+import type { Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api";
 import { addUTCDays } from "@/lib/dates";
-import type { CreateActivity, TaskReflection, UpdateActivity } from "@/lib/validation/tasks";
+import type { CreateActivity, ReflectionActivity, TaskReflection, UpdateActivity } from "@/lib/validation/tasks";
 import { prisma } from "@/server/db";
 import { activityTypeSelect, defaultActivityTypeId, ensureDefaultActivityTypes } from "./task-types";
 
@@ -11,6 +11,9 @@ const activitySelect = {
   kind: true,
   type: { select: activityTypeSelect },
   status: true,
+  priority: true,
+  isTwoMinute: true,
+  habitStacking: true,
   entryConditions: true,
   actualNotes: true,
   strategy: { select: { id: true, name: true } },
@@ -76,10 +79,11 @@ export async function getTaskDayPage(userId: string, dateKey: string, page: numb
 async function validatePlanFields(
   db: Prisma.TransactionClient,
   userId: string,
-  input: Pick<CreateActivity, "plan" | "typeId" | "kind" | "strategyId" | "entryConditions">,
-  current?: { typeId: string | null; kind: TaskActivity["kind"] },
+  input: Omit<CreateActivity, "date" | "requestId">,
+  current?: { typeId: string | null; kind: TaskActivity["kind"]; strategyId: string | null },
 ) {
   let typeId = input.typeId;
+  let implicitDefault = false;
   if (typeId === undefined) {
     const kind = input.kind ?? "GENERAL";
     if (current?.kind === kind) {
@@ -87,6 +91,7 @@ async function validatePlanFields(
     } else {
       await ensureDefaultActivityTypes(db, userId);
       typeId = defaultActivityTypeId(userId, kind);
+      implicitDefault = true;
     }
   }
   const type = typeId ? await db.dailyActivityType.findUnique({
@@ -94,13 +99,23 @@ async function validatePlanFields(
     select: { kind: true, archivedAt: true },
   }) : null;
   if (typeId && (!type || (type.archivedAt && current?.typeId !== typeId))) {
-    throw new ApiError(404, "Jenis kegiatan tidak ditemukan");
+    if (!implicitDefault) throw new ApiError(404, "Jenis kegiatan tidak ditemukan");
+    typeId = null;
   }
-  const kind = type?.kind ?? (input.typeId === undefined ? input.kind : undefined) ?? "GENERAL";
-  const fields = { plan: input.plan, kind, typeId };
+  const explicitKind = input.typeId === undefined ? input.kind : undefined;
+  const previousKind = current?.typeId === typeId ? current?.kind : undefined;
+  const kind = type?.kind ?? explicitKind ?? previousKind ?? "GENERAL";
+  const fields = {
+    plan: input.plan,
+    kind,
+    typeId,
+    priority: input.priority,
+    isTwoMinute: input.isTwoMinute,
+    habitStacking: input.habitStacking,
+  };
   if (kind !== "TRADING") return fields;
 
-  const strategyId = input.strategyId ?? null;
+  const strategyId = input.strategyId === undefined ? current?.strategyId : input.strategyId;
   if (strategyId && !await db.strategy.findUnique({ where: { id: strategyId, userId }, select: { id: true } })) {
     throw new ApiError(404, "Strategi tidak ditemukan");
   }
@@ -120,22 +135,76 @@ async function findOrCreateDay(tx: Prisma.TransactionClient, userId: string, dat
 }
 
 export async function createActivity(userId: string, input: CreateActivity) {
-  const date = new Date(input.date);
   return prisma.$transaction(async (tx) => {
-    const day = await findOrCreateDay(tx, userId, date);
+    const day = await findOrCreateDay(tx, userId, new Date(input.date));
     const key = { dailyPlanId: day.id, requestId: input.requestId };
-    const where = { dailyPlanId_requestId: key };
+    const requestScope = activityRequestScope(day.id);
     const select = { id: true };
-    const existing = await tx.dailyActivity.findUnique({ where, select });
+    const original = { requestScope_requestId: { requestScope, requestId: input.requestId } };
+    const legacy = { requestScope_requestId: { requestScope: day.id, requestId: input.requestId } };
+    const existing = await tx.dailyActivity.findUnique({ where: original, select })
+      ?? await tx.dailyActivity.findUnique({ where: legacy, select });
     if (existing) return { id: existing.id, created: false };
 
     const fields = await validatePlanFields(tx, userId, input);
     const { count } = await tx.dailyActivity.createMany({
-      data: { ...key, ...fields },
+      data: { ...key, requestScope, ...fields },
       skipDuplicates: true,
     });
-    const { id } = await tx.dailyActivity.findUniqueOrThrow({ where, select });
-    return { id, created: count === 1 };
+    const activity = await tx.dailyActivity.findUnique({ where: original, select })
+      ?? await tx.dailyActivity.findUnique({ where: legacy, select });
+    if (!activity) throw new ApiError(409, "ID permintaan sudah digunakan pada tanggal ini.");
+    return { id: activity.id, created: count === 1 };
+  });
+}
+
+const requestActivitySelect = { id: true, dailyPlan: { select: { date: true } } } as const;
+const activityRequestPrefix = "activity:";
+
+function activityRequestScope(dayId: string) {
+  return `${activityRequestPrefix}${dayId}`;
+}
+
+export async function createActivityFromReflection(userId: string, input: ReflectionActivity, tomorrow: string) {
+  return prisma.$transaction(async (tx) => {
+    const requestScope = `reflection:${userId}`;
+    const requestId = input.requestId.toLowerCase();
+    const key = { requestScope, requestId: `reflection:${requestId}` };
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`${requestScope}:${requestId}`}, 0))`;
+    const existing = await tx.dailyActivity.findUnique({
+      where: { requestScope_requestId: key },
+      select: requestActivitySelect,
+    });
+    if (existing) return { id: existing.id, date: existing.dailyPlan.date.toISOString().slice(0, 10), created: false };
+
+    // Previous releases scoped retries by day and had no immutable reflection marker.
+    // Reserve historical UUIDs within their owner, excluding tasks created by the new writer.
+    const legacy = await tx.dailyActivity.findFirst({
+      where: {
+        requestId: { equals: requestId, mode: "insensitive" },
+        NOT: { requestScope: { startsWith: activityRequestPrefix } },
+        dailyPlan: { userId },
+      },
+      select: requestActivitySelect,
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    });
+    if (legacy) {
+      return { id: legacy.id, date: legacy.dailyPlan.date.toISOString().slice(0, 10), created: false };
+    }
+    const destination = await findOrCreateDay(tx, userId, new Date(tomorrow));
+    const fields = await validatePlanFields(tx, userId, {
+      plan: input.reflection,
+      priority: "HIGH",
+      isTwoMinute: true,
+      habitStacking: "Refleksi perbaikan 1% hari sebelumnya",
+    });
+    const { id } = await tx.dailyActivity.create({
+      data: { dailyPlanId: destination.id, ...key, ...fields },
+      select: { id: true },
+    });
+    const day = await findOrCreateDay(tx, userId, new Date(input.date));
+    await tx.dailyPlan.update({ where: { id: day.id }, data: { reflection: input.reflection } });
+    return { id, date: tomorrow, created: true };
   });
 }
 
@@ -145,10 +214,22 @@ export async function updateActivity(userId: string, id: string, input: UpdateAc
     let where: Prisma.DailyActivityWhereInput = owner;
     let data: Prisma.DailyActivityUncheckedUpdateManyInput;
     if (input.section === "plan") {
-      const current = await tx.dailyActivity.findUnique({ where: owner, select: { typeId: true, kind: true } });
+      const current = await tx.dailyActivity.findUnique({
+        where: owner,
+        select: { typeId: true, kind: true, dailyPlanId: true, strategyId: true },
+      });
       if (!current) throw new ApiError(404, "Kegiatan tidak ditemukan");
       data = await validatePlanFields(tx, userId, input, current);
+      if (input.date) {
+        const target = await findOrCreateDay(tx, userId, new Date(input.date));
+        if (target.id !== current.dailyPlanId) {
+          data.dailyPlanId = target.id;
+          data.movedAt = new Date();
+        }
+      }
       where = { ...owner, ...current };
+    } else if (input.section === "completion") {
+      data = { status: input.completed ? "COMPLETED" : "PENDING" };
     } else {
       data = { status: input.status, actualNotes: input.actualNotes };
     }

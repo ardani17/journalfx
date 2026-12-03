@@ -1,4 +1,4 @@
-import type { Prisma, WithdrawalStatus } from "@prisma/client";
+import type { Prisma, WithdrawalStatus } from "@/generated/prisma/client";
 import { userTimezone } from "./time";
 import { prisma } from "@/server/db";
 import { ApiError } from "@/lib/api";

@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import type { Prisma } from "@/generated/prisma/client";
 import { MIN_AI_JOURNAL_TRADES, type AiJournalCoverage, type AiJournalMetrics, type AiJournalScope } from "@/lib/ai-journal";
 import { DEFAULT_TZ, isValidTimezone } from "@/lib/dates";
 import { D, Decimal, tradingAmountToUsd } from "@/lib/money";

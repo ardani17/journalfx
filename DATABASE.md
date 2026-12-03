@@ -7,9 +7,11 @@ indexed relation to their owner-scoped parent (for example, `DailyActivity.daily
 ## Local development
 
 ```bash
-docker compose up -d postgres   # postgres:16-alpine on localhost:5432
-cp .env.example .env            # DATABASE_URL=postgresql://mdtp:mdtp@localhost:5432/mdtp
-npx prisma migrate dev          # create/apply migrations while developing
+docker compose up -d postgres   # postgres:16-alpine on 127.0.0.1:5433
+cp .env.example .env
+docker compose exec -T postgres createdb -U mdtp horizon_journal_google_local  # once per new database
+npm run db:migrate              # create/apply migrations and generate the Prisma client
+npm run db:seed:reference       # seed reference data explicitly
 npx prisma studio               # inspect data
 ```
 
@@ -17,7 +19,7 @@ npx prisma studio               # inspect data
 
 | Env | Migrate command | Notes |
 | --- | --- | --- |
-| dev | `npx prisma migrate dev` | generates client + migrations |
+| dev | `npm run db:migrate` | applies migrations and generates the client |
 | staging/prod | `npx prisma migrate deploy` | applies committed migrations only |
 
 Migration policy:
@@ -25,6 +27,20 @@ Migration policy:
 - One migration per schema change; never edit an applied migration — add a new one.
 - Destructive changes require a two-step expand/contract path documented in the migration notes.
 - Backup before applying migrations in production (see Backup/restore).
+
+The task request-scope migration (`20261203102000_task_request_scope`) is the expand
+step: it backfills existing keys and keeps the old `(dailyPlanId, requestId)`
+unique index. A database trigger gives old Prisma writers their historical
+daily-plan scope. Drain old application instances before applying this migration,
+then start the new version after it completes; mixed old and new server versions
+do not share reflection idempotency semantics. The new service resolves
+already-stored legacy retries by the account-owned request UUID, without
+inferring their operation from editable task fields. Older data did not store
+operation type, so a matching historical UUID is reserved for that account.
+New ordinary requests and reflection requests have separate keys. Keep the
+legacy index and trigger until a later contract migration.
+After the new version writes reflection keys, use a forward fix or a compatible
+database restore for rollback. An old binary cannot resolve the new keys.
 
 The shared Telegram bot migration (20261119030000) clears prior chat destinations
 and removes per-user bot tokens. For this cutover, back up the database, stop app

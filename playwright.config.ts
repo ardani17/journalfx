@@ -21,7 +21,7 @@ export default defineConfig({
     { name: "chromium", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } } },
   ],
   webServer: {
-    command: `npx next start -p ${PORT}`,
+    command: `node --import tsx e2e/test-database.ts && node node_modules/next/dist/bin/next start -p ${PORT}`,
     port: PORT,
     reuseExistingServer: false,
     timeout: 120_000,

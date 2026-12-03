@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import type { WithdrawalStatus } from "@prisma/client";
+import type { WithdrawalStatus } from "@/generated/prisma/browser";
 import { CheckCircle2, Pencil, Wallet, XCircle } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";

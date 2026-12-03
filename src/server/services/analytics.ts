@@ -1,5 +1,5 @@
 import { prisma } from "@/server/db";
-import type { LedgerEntryType, TradeDirection } from "@prisma/client";
+import type { LedgerEntryType, TradeDirection } from "@/generated/prisma/client";
 import { D, Decimal, tradingAmountToUsd } from "@/lib/money";
 import { calendarDate, startOfUTCDay, addUTCDays } from "@/lib/dates";
 import { userTimezone } from "./time";

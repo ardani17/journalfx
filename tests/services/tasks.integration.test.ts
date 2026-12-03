@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createActivitySchema, taskDateSchema, taskReflectionSchema, updateActivitySchema } from "@/lib/validation/tasks";
 import { prisma } from "@/server/db";
 import { createStrategy } from "@/server/services/journal";
-import { createActivity, deleteActivity, getTaskDay, saveTaskReflection, updateActivity } from "@/server/services/tasks";
+import { createActivity, createActivityFromReflection, deleteActivity, getTaskDay, saveTaskReflection, updateActivity } from "@/server/services/tasks";
 import { archiveActivityType, createActivityType, listActivityTypes, renameActivityType } from "@/server/services/task-types";
 
 describe.skipIf(process.env.RUN_DB_TESTS !== "1")("PostgreSQL daily activity plans", () => {
@@ -71,6 +71,46 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("PostgreSQL daily activity pla
 
     await saveTaskReflection(userId, taskReflectionSchema.parse({ date, reflection: " " }));
     expect((await getTaskDay(userId, "2028-03-01")).previousReflection).toBeNull();
+
+    await updateActivity(userId, added!.id, { section: "plan", plan: first.plan, date: "2028-03-01" });
+    await expect(createActivity(userId, first)).resolves.toEqual({ id: added!.id, created: false });
+    await expect(createActivity(userId, { ...first, date: "2028-03-01", plan: "Lainnya" }))
+      .rejects.toMatchObject({ status: 409 });
+    expect((await getTaskDay(userId, date)).activities.map(({ plan }) => plan)).toEqual([second.plan]);
+  });
+
+  it("converts a reflection once and moves its activity without losing realization or habit fields", async () => {
+    const userId = await createUser();
+    const date = "2028-02-29";
+    const tomorrow = "2028-03-01";
+    const input = { date, requestId: randomUUID(), reflection: "Siapkan buku." };
+    await listActivityTypes(userId);
+    await archiveActivityType(userId, `${userId}:GENERAL`);
+    const [created, replay] = await Promise.all([
+      createActivityFromReflection(userId, input, tomorrow),
+      createActivityFromReflection(userId, input, tomorrow),
+    ]);
+    expect(replay.id).toBe(created.id);
+    expect([created.created, replay.created].sort()).toEqual([false, true]);
+    expect((await getTaskDay(userId, date)).reflection).toBe(input.reflection);
+
+    await updateActivity(userId, created.id, { section: "realization", status: "NOT_COMPLETED", actualNotes: "Sudah disiapkan sebagian." });
+    await updateActivity(userId, created.id, { section: "completion", completed: true });
+    await updateActivity(userId, created.id, { section: "plan", date, plan: input.reflection });
+    await expect(createActivityFromReflection(userId, { ...input, requestId: input.requestId.toUpperCase() }, "2028-03-02")).resolves.toEqual({
+      id: created.id, date, created: false,
+    });
+    expect(await prisma.dailyPlan.count({ where: { userId } })).toBe(2);
+    expect((await getTaskDay(userId, tomorrow)).activities).toEqual([]);
+    expect((await getTaskDay(userId, date)).activities[0]).toMatchObject({
+      id: created.id,
+      priority: "HIGH",
+      isTwoMinute: true,
+      habitStacking: "Refleksi perbaikan 1% hari sebelumnya",
+      status: "COMPLETED",
+      type: null,
+      actualNotes: "Sudah disiapkan sebagian.",
+    });
   });
 
   it("scopes history, strategies and mutations by owner and preserves both parts of an activity", async () => {

@@ -11,7 +11,7 @@ Setiap pengguna masuk dengan Google dan mendapat ruang kerja privat. Dashboard m
 | **Dashboard dan akun trading** | Pantau saldo, P&L terealisasi, riwayat deposit dan penarikan, serta progres target. Kelola akun USD dan USC, koreksi transaksi melalui pembalikan ledger, dan lihat estimasi konversi rupiah dengan kurs JISDOR Bank Indonesia. |
 | **Jurnal Trading dan MetaTrader 5** | Catat eksekusi, termasuk penutupan sebagian, beserta strategi, kondisi psikologis, dan lampiran privat. Filter riwayat per akun, strategi, status, atau tanggal entri. Isi jurnal secara manual atau unggah laporan MT5. |
 | **Task / Jadwal** | Susun rencana harian, atur jenis kegiatan pribadi, dan kaitkan kegiatan trading dengan strategi. Catat hasil dan persentase keterlaksanaan, lalu simpan satu langkah perbaikan untuk hari berikutnya. |
-| **Compounding dan Target Project** | Eksplorasi peluang mencapai target, lalu buka **Rencana tersimpan dan Monte Carlo lanjutan** pada halaman yang sama untuk membandingkan proyeksi per siklus dan risiko per trade. Gunakan rencana tersimpan sebagai skenario aktif di Roadmap. |
+| **Compounding dan Target Project** | Simulasikan peluang mencapai target dengan 150 jalur Monte Carlo, penarikan berkala, biaya, dan pengaturan risiko. Pantau target proyek dan gunakan rencana tersimpan di Roadmap. |
 | **Manajemen risiko** | Hitung ukuran posisi berdasarkan jarak stop loss, spesifikasi kontrak, dan biaya. Pantau risiko posisi terbuka, batas kerugian harian dan mingguan, serta drawdown. |
 | **Withdrawal (WD)** | Hitung rekomendasi penarikan dari laba yang memenuhi syarat setelah pemulihan drawdown berdasarkan high-water mark. Perhitungan mempertimbangkan kebutuhan, dana yang tersedia, dan penarikan yang masih tertunda. Rekonsiliasi dana yang diterima untuk memperbarui ledger trading dan arus kas pribadi. |
 | **Keuangan pribadi** | Kelola anggaran, pemasukan, pengeluaran, jadwal pembayaran utang, dan alokasi dana penarikan ke pos keuangan. |
@@ -27,7 +27,7 @@ Setiap pengguna masuk dengan Google dan mendapat ruang kerja privat. Dashboard m
 
 ## Menjalankan secara lokal
 
-Gunakan Node.js 22 seperti yang digunakan CI, npm, serta Docker dengan Compose. Siapkan kredensial Google OAuth dan Cloudflare Turnstile untuk mencoba login.
+Gunakan Node.js 22.13 atau yang lebih baru dalam seri 22 seperti yang digunakan CI, npm, serta Docker dengan Compose. Siapkan kredensial Google OAuth dan Cloudflare Turnstile untuk mencoba login.
 
 Jalankan dari direktori repositori. Jika belum memiliki `.env`, salin templatnya dengan `Copy-Item .env.example .env` di PowerShell atau `cp .env.example .env` di Bash.
 
@@ -54,7 +54,7 @@ Buka [http://localhost:3000](http://localhost:3000). Login pertama membuat jurna
 
 | Variabel | Fungsi |
 | --- | --- |
-| `DATABASE_URL` | Koneksi PostgreSQL. Stack produksi Compose membentuk URL dari `POSTGRES_USER`, `POSTGRES_PASSWORD`, dan `POSTGRES_DB`. |
+| `DATABASE_URL` | Koneksi PostgreSQL. Stack produksi Compose membentuk URL dari `POSTGRES_USER`, `POSTGRES_PASSWORD`, dan `POSTGRES_DB` untuk jaringan internalnya. Koneksi aplikasi ke PostgreSQL eksternal memakai TLS dengan verifikasi sertifikat secara default. Untuk CA privat, konfigurasi kepercayaan sertifikat di lingkungan aplikasi. |
 | `APP_ORIGIN` | Origin yang dipakai browser, misalnya `http://localhost:3000` saat pengembangan. Gunakan origin HTTPS tanpa path di produksi. |
 | `AUTH_SECRET` | Rahasia penandatanganan sesi dengan minimal 32 karakter. Gunakan nilai berbeda di setiap lingkungan. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Kredensial client OAuth untuk login Google. |
@@ -116,7 +116,7 @@ npm run test
 npm run build
 ```
 
-Set `RUN_DB_TESTS=1` dan arahkan `DATABASE_URL` ke database PostgreSQL pengujian yang telah dimigrasikan untuk menyertakan tes integrasi database.
+Untuk menyertakan tes integrasi, set `RUN_DB_TESTS=1` dan ekspor `DATABASE_URL` ke database PostgreSQL loopback yang sudah dimigrasikan dan namanya berakhiran `_test`. Jangan gunakan kredensial produksi.
 
 Untuk Playwright, gunakan database loopback terpisah bernama `horizon_journal_google_test`. Setelah build tersedia, contoh berikut menjalankan suite dengan PostgreSQL dari Compose lokal. Jalankan `createdb` saat membuat database uji untuk pertama kali.
 
@@ -126,6 +126,7 @@ $env:DATABASE_URL = 'postgresql://mdtp:mdtp@127.0.0.1:5433/horizon_journal_googl
 $env:APP_ORIGIN = 'http://localhost:3210'
 $env:AUTH_SECRET = node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"
 npm run db:deploy
+npx prisma generate
 npm run db:seed:demo
 npx playwright install chromium
 npm run e2e

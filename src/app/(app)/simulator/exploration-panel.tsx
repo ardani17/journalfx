@@ -1,6 +1,6 @@
 "use client";
 
-import { useDeferredValue, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useDeferredValue, useMemo, useState, type FormEvent } from "react";
 import { ArrowUpRight, Shuffle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -12,7 +12,6 @@ import {
   explorationFieldNames, explorationFields, explorationPaths, explorationSchema, explorationTradeDay, explorationTradesPerCycle,
   simulateExploration, type ExplorationField, type ExplorationInput, type ExplorationTrade,
 } from "@/lib/finance/exploration-monte-carlo";
-import { monteCarloEquityStorageKey, parseMonteCarloEquity } from "@/lib/finance/trading-capital";
 import { normalizeNumericInput } from "@/lib/number-input";
 import ExplorationChart, { formatExplorationBalance, type ExplorationAxis } from "./exploration-chart";
 import { formatTarget, parseSimulationNumber } from "./simulator-input";
@@ -95,24 +94,6 @@ export function ExplorationPanel({ initial, initialSeed, initialDate, userId, qu
   const targetOnScale = chartTarget <= chartPeak * 1.5;
   const winRate = parseSimulationNumber(form.winRate);
   const duration = explorationTradeDay(parameters.trades, parameters.tradesPerDay);
-
-  useEffect(() => {
-    const frame = requestAnimationFrame(() => {
-      if (window.location.hash !== "#monte-carlo") return;
-      try {
-        const key = monteCarloEquityStorageKey(userId);
-        const capital = parseMonteCarloEquity(sessionStorage.getItem(key));
-        sessionStorage.removeItem(key);
-        if (capital !== undefined) {
-          setForm((previous) => ({ ...previous, capital: formatTarget(capital) }));
-          setParameters((previous) => ({ ...previous, capital }));
-        }
-      } catch {
-        // Keep the project amount if browser storage is unavailable.
-      }
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [userId]);
 
   function update(next: ExplorationForm) {
     setForm(next);
@@ -197,7 +178,7 @@ export function ExplorationPanel({ initial, initialSeed, initialDate, userId, qu
   }
 
   return (
-    <section id="monte-carlo" className="min-w-0 scroll-mt-20 space-y-4" aria-label="Eksplorasi Monte Carlo">
+    <section className="min-w-0 space-y-4" aria-label="Eksplorasi Monte Carlo">
       <Card className="overflow-hidden bg-panel-2">
         <div className="grid min-w-0 gap-4 bg-[radial-gradient(ellipse_at_top_right,#163a39,transparent_68%)] p-4 sm:p-5 xl:grid-cols-[minmax(12rem,0.75fr)_minmax(0,2fr)] xl:items-center">
           <div className="flex flex-wrap items-start justify-between gap-3 xl:flex-col">

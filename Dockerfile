@@ -8,9 +8,7 @@ FROM node:22-alpine AS builder
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-# DATABASE_URL is only needed at runtime; a dummy satisfies prisma generate at build
-ENV DATABASE_URL=postgresql://build:build@localhost:5432/build
-RUN npx prisma generate && npm run build
+RUN npm run build
 
 FROM node:22-alpine AS runner
 WORKDIR /app
@@ -21,6 +19,9 @@ COPY --from=builder /app/.next ./.next
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/package.json ./package.json
 COPY --from=builder /app/prisma ./prisma
+COPY --from=builder /app/prisma7.config.ts ./prisma7.config.ts
+COPY --from=builder /app/src/generated/prisma ./src/generated/prisma
+COPY --from=builder ["/app/src/app/(app)/tasks/document.html", "./src/app/(app)/tasks/document.html"]
 COPY --from=builder /app/next.config.mjs ./next.config.mjs
 RUN mkdir -p /app/uploads && chown -R mdtp:mdtp /app/uploads
 USER mdtp

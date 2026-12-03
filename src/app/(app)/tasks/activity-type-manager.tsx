@@ -8,12 +8,13 @@ import { Dialog } from "@/components/ui/misc";
 import type { TaskActivityType } from "@/server/services/task-types";
 import { useTaskMutation } from "./task-forms";
 
-export function ActivityTypeManager({ types, onClose }: {
+export function ActivityTypeManager({ accountId, types, onClose }: {
+  accountId: string;
   types: TaskActivityType[];
   onClose: () => void;
 }) {
   const inputId = useId();
-  const { save, pending, error } = useTaskMutation();
+  const { save, pending, error } = useTaskMutation(accountId);
   const [action, setAction] = useState<{ id: string; mode: "rename" | "delete" } | null>(null);
   const [name, setName] = useState("");
   const [trading, setTrading] = useState(false);

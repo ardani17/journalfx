@@ -1,13 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
-import { PrismaClient } from "@prisma/client";
+import { createPrismaClient } from "../prisma/client";
 import { SESSION_COOKIE, signSession } from "../src/lib/session";
-import { requireLocalTestDatabase } from "./test-database";
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 const image = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j6dYAAAAASUVORK5CYII=", "base64");
 
-test.beforeAll(requireLocalTestDatabase);
 test.afterAll(() => prisma.$disconnect());
 
 test("shows Indonesian choices and preserves legacy journal answers", async ({ page, baseURL }, testInfo) => {

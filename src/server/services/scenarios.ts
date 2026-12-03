@@ -1,4 +1,4 @@
-import type { CompoundingScenario } from "@prisma/client";
+import type { CompoundingScenario } from "@/generated/prisma/client";
 import { prisma } from "@/server/db";
 import { ApiError } from "@/lib/api";
 import { audit } from "@/server/audit";

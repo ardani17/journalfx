@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { PrismaClient, type Prisma } from "@prisma/client";
+import type { Prisma } from "../src/generated/prisma/client";
+import { createPrismaClient } from "./client";
+import { requireLocalTestDatabase } from "./postgres-config";
 import { APP_NAME } from "@/lib/brand";
 import { zonedPeriod } from "@/lib/dates";
 import { actualR, closePnl, deriveStatus, initialRiskUsd, plannedRR } from "@/lib/finance/trades";
@@ -207,20 +209,9 @@ async function seedDemo(tx: Prisma.TransactionClient) {
 }
 
 async function main() {
-  const message = "Set DATABASE_URL to the local horizon_journal_google_test PostgreSQL database.";
-  let database: URL;
-  try {
-    database = new URL(process.env.DATABASE_URL ?? "");
-  } catch {
-    throw new Error(message);
-  }
-  if (!["postgresql:", "postgres:"].includes(database.protocol) ||
-      !["localhost", "127.0.0.1", "[::1]"].includes(database.hostname) ||
-      database.pathname !== "/horizon_journal_google_test") {
-    throw new Error(message);
-  }
+  requireLocalTestDatabase(process.env.DATABASE_URL, "horizon_journal_google_test");
 
-  const prisma = new PrismaClient();
+  const prisma = createPrismaClient();
   try {
     const result = await prisma.$transaction(seedDemo, { timeout: 30_000 });
     console.log(result);

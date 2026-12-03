@@ -13,8 +13,9 @@ import { reviewPeriodForDate } from "@/lib/review-period";
 import { importStatement } from "@/server/services/imports";
 import { mt5Sync, mt5SyncStatus } from "@/server/services/mt5-sync";
 import { findOrCreateGoogleUser } from "@/server/services/users";
-import { readAttachment } from "@/server/services/attachments";
+import { readAttachment, uploadAttachment } from "@/server/services/attachments";
 import { createAccount, deleteAccount, getAccount, updateAccount } from "@/server/services/accounts";
+import { runMonteCarlo } from "@/server/services/portfolio";
 
 vi.mock("@/server/services/jisdor", () => ({
   getJisdorQuote: async () => ({ rate: "18252", at: new Date().toISOString(), source: "bi-jisdor", status: "latest" }),
@@ -44,6 +45,20 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("PostgreSQL financial integrat
     await prisma.accountTransaction.create({ data: { userId: user.id, accountId: account.id, type: "DEPOSIT", amount: 200, occurredAt: new Date("2026-01-01") } });
     return { userId: user.id, projectId: project.id, accountId: account.id };
   }
+
+  it("excludes future exits and ledger entries from historical Monte Carlo", async () => {
+    const { userId, accountId } = await fixture();
+    const past = new Date(Date.UTC(2026, 0, 1));
+    const future = new Date(Date.now() + 86_400_000);
+    const trade = { userId, accountId, instrumentId, direction: "LONG", status: "CLOSED", lot: 0.01, entryPrice: 2000, entryAt: past } as const;
+    await prisma.trade.createMany({ data: [
+      { ...trade, exitAt: past, actualR: 1 },
+      { ...trade, exitAt: future, actualR: -1 },
+    ] });
+    await prisma.accountTransaction.create({ data: { userId, accountId, type: "DEPOSIT", amount: 300, occurredAt: future } });
+    expect(await runMonteCarlo(userId, { riskPctPerTrade: 1, tradesPerPath: 1, paths: 1 }))
+      .toMatchObject({ sampleTrades: 1, p50: [200, 202] });
+  });
 
   it("captures historical review facts and isolates revisions by period and owner", async () => {
     const owner = await fixture();
@@ -196,7 +211,9 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("PostgreSQL financial integrat
     await expect(getTrade(second.id, trade.id)).rejects.toMatchObject({ status: 404 });
     await expect(getAccount(second.id, accountId)).rejects.toMatchObject({ status: 404 });
     await expect(updateAccount(second.id, accountId, { name: "Foreign edit" })).rejects.toMatchObject({ status: 404 });
-    await expect(readAttachment(second.id, attachment.id)).rejects.toMatchObject({ status: 403 });
+    await expect(readAttachment(second.id, attachment.id)).rejects.toMatchObject({ status: 404 });
+    const longName = new File(["image"], `${"é".repeat(128)}.png`, { type: "image/png" });
+    await expect(uploadAttachment(first.id, trade.id, longName, "ENTRY")).rejects.toMatchObject({ status: 400 });
     expect((await listTrades(second.id, { limit: 10, offset: 0 })).total).toBe(0);
   });
 

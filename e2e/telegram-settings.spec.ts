@@ -1,12 +1,10 @@
 import { randomInt, randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
-import { PrismaClient } from "@prisma/client";
+import { createPrismaClient } from "../prisma/client";
 import { SESSION_COOKIE, signSession } from "../src/lib/session";
-import { requireLocalTestDatabase } from "./test-database";
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
-test.beforeAll(requireLocalTestDatabase);
 test.afterAll(() => prisma.$disconnect());
 
 test("preserves the verified Telegram connection while editing the pairing input", async ({ page, baseURL }, testInfo) => {

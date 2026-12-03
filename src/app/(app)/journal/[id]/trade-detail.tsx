@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import type { AttachmentKind, ExecutionKind, TradeDirection, TradeStatus } from "@prisma/client";
+import type { AttachmentKind, ExecutionKind, TradeDirection, TradeStatus } from "@/generated/prisma/browser";
 import { Camera, Check, Plus, Trash2, Undo2 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -76,7 +76,7 @@ export interface TradeDTO {
     preChecklist: Record<string, boolean> | null;
     postChecklist: Record<string, boolean> | null;
   } | null;
-  attachments: { id: string; kind: AttachmentKind; fileName: string; createdAt: string }[];
+  attachments: { id: string; kind: AttachmentKind; fileName: string; createdAt: string; pendingDeletion: boolean }[];
 }
 
 const POST_CHECK_LABELS = {
@@ -266,8 +266,18 @@ function useTradeActions(trade: TradeDTO, openQty: ReturnType<typeof D>) {
   }
 
   async function deleteAttachment(id: string) {
-    await fetch(`/api/attachments/${id}`, { method: "DELETE" });
-    router.refresh();
+    setError(null);
+    try {
+      const response = await fetch(`/api/attachments/${id}`, { method: "DELETE" });
+      if (!response.ok && response.status !== 404) {
+        const body = await response.json();
+        setError(body.error ?? "Lampiran belum bisa dihapus. Coba lagi sebentar.");
+      }
+    } catch {
+      setError("Lampiran belum bisa dihapus. Coba lagi sebentar.");
+    } finally {
+      router.refresh();
+    }
   }
 
   return { error, loading, addClose, cancelTrade, saveJournal, uploadScreenshot, deleteAttachment };
@@ -533,8 +543,14 @@ function TradeScreenshots({ attachments, timezone, uploadScreenshot, deleteAttac
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {attachments.map((a) => (
               <figure key={a.id} className="overflow-hidden rounded-xl border border-line">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={`/api/attachments/${a.id}`} alt={`${attachmentKindLabel[a.kind]} · ${a.fileName}`} className="aspect-video w-full object-cover" loading="lazy" />
+                {a.pendingDeletion ? (
+                  <p className="flex aspect-video items-center justify-center px-3 text-center text-xs text-muted">
+                    Penghapusan tertunda. Coba hapus lagi.
+                  </p>
+                ) : (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={`/api/attachments/${a.id}`} alt={`${attachmentKindLabel[a.kind]} · ${a.fileName}`} className="aspect-video w-full object-cover" loading="lazy" />
+                )}
                 <figcaption className="flex items-center justify-between px-2.5 py-1.5 text-[11px] text-muted">
                   <span>{attachmentKindLabel[a.kind]} · {fmtDateTimeID(a.createdAt, timezone)}</span>
                   <button onClick={() => deleteAttachment(a.id)} aria-label={`Hapus lampiran ${attachmentKindLabel[a.kind]}`} className="text-faint hover:text-loss">

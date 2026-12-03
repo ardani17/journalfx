@@ -1,7 +1,10 @@
 import { prisma } from "@/server/db";
 import { D, Decimal, tradingAmountToUsd } from "@/lib/money";
 import { computeBalance } from "./ledger";
-import { monteCarlo } from "@/lib/finance/montecarlo";
+import { monteCarlo, MonteCarloRangeError } from "@/lib/finance/montecarlo";
+import { ApiError } from "@/lib/api";
+
+const MAX_MONTE_CARLO_HISTORY = 10_000;
 
 /** Portfolio & prop-firm analytics (v1.4.0). */
 export interface AccountRow {
@@ -89,14 +92,31 @@ export async function runMonteCarlo(
   userId: string,
   opts?: { riskPctPerTrade?: number; tradesPerPath?: number; paths?: number; seed?: number },
 ) {
+  const now = new Date();
   const [trades, balances, settings] = await Promise.all([
     prisma.trade.findMany({
-      where: { userId, status: "CLOSED", OR: [{ actualR: { not: null } }, { initialRisk: { gt: 0 }, realizedPnl: { not: null } }] },
+      where: {
+        userId, status: "CLOSED", entryAt: { lte: now },
+        AND: [
+          { OR: [{ exitAt: { lte: now } }, { exitAt: null }] },
+          { OR: [{ actualR: { not: null } }, { initialRisk: { gt: 0 }, realizedPnl: { not: null } }] },
+        ],
+      },
       select: { actualR: true, initialRisk: true, realizedPnl: true, account: { select: { currency: true } } },
+      orderBy: [{ exitAt: { sort: "desc", nulls: "last" } }, { entryAt: "desc" }, { id: "desc" }],
+      take: MAX_MONTE_CARLO_HISTORY,
     }),
-    computeBalance(userId),
+    prisma.accountTransaction.groupBy({
+      by: ["currency"],
+      where: { userId, occurredAt: { lte: now } },
+      _sum: { amount: true },
+    }),
     prisma.riskSettings.findUnique({ where: { userId } }),
   ]);
+  const startingBalance = balances.reduce(
+    (total, row) => total.plus(tradingAmountToUsd(row._sum.amount ?? 0, row.currency)),
+    D(0),
+  );
   // prefer actual R; fall back to realized/risk when R missing but risk known
   const historicalR: number[] = [];
   for (const t of trades) {
@@ -105,13 +125,21 @@ export async function runMonteCarlo(
       historicalR.push(tradingAmountToUsd(t.realizedPnl, t.account.currency).div(D(t.initialRisk)).toNumber());
     }
   }
-  return monteCarlo({
-    historicalR,
-    startingBalance: Number(balances.balance.toFixed(2)),
-    riskPctPerTrade: opts?.riskPctPerTrade ?? Number(settings?.riskPerTrade ?? 1),
-    tradesPerPath: opts?.tradesPerPath ?? 52,
-    paths: opts?.paths ?? 800,
-    maxDdPct: 30,
-    seed: opts?.seed ?? 42,
-  });
+  if (!historicalR.length) throw new ApiError(400, "Monte Carlo membutuhkan minimal satu trade historis.");
+  try {
+    return monteCarlo({
+      historicalR,
+      startingBalance: Number(startingBalance.toFixed(2)),
+      riskPctPerTrade: opts?.riskPctPerTrade ?? Number(settings?.riskPerTrade ?? 1),
+      tradesPerPath: opts?.tradesPerPath ?? 52,
+      paths: opts?.paths ?? 800,
+      maxDdPct: 30,
+      seed: opts?.seed ?? 42,
+    });
+  } catch (error) {
+    if (error instanceof MonteCarloRangeError) {
+      throw new ApiError(400, "Hasil simulasi di luar rentang angka. Kurangi risiko atau jumlah trade per jalur.");
+    }
+    throw error;
+  }
 }

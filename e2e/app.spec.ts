@@ -1,9 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
-import { PrismaClient } from "@prisma/client";
+import { createPrismaClient } from "../prisma/client";
 import { randomUUID } from "node:crypto";
 import { SESSION_COOKIE, signSession } from "../src/lib/session";
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 test.afterAll(() => prisma.$disconnect());
 
 async function login(page: Page) {
