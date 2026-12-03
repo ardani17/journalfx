@@ -141,9 +141,8 @@ export async function createActivity(userId: string, input: CreateActivity) {
     const requestScope = activityRequestScope(day.id);
     const select = { id: true };
     const original = { requestScope_requestId: { requestScope, requestId: input.requestId } };
-    const legacy = { dailyPlanId_requestId: key };
+    const legacy = { requestScope_requestId: { requestScope: day.id, requestId: input.requestId } };
     const existing = await tx.dailyActivity.findUnique({ where: original, select })
-      ?? await tx.dailyActivity.findUnique({ where: { requestScope_requestId: { requestScope: day.id, requestId: input.requestId } }, select })
       ?? await tx.dailyActivity.findUnique({ where: legacy, select });
     if (existing) return { id: existing.id, created: false };
 
@@ -152,9 +151,10 @@ export async function createActivity(userId: string, input: CreateActivity) {
       data: { ...key, requestScope, ...fields },
       skipDuplicates: true,
     });
-    const { id } = await tx.dailyActivity.findUnique({ where: original, select })
-      ?? await tx.dailyActivity.findUniqueOrThrow({ where: legacy, select });
-    return { id, created: count === 1 };
+    const activity = await tx.dailyActivity.findUnique({ where: original, select })
+      ?? await tx.dailyActivity.findUnique({ where: legacy, select });
+    if (!activity) throw new ApiError(409, "ID permintaan sudah digunakan pada tanggal ini.");
+    return { id: activity.id, created: count === 1 };
   });
 }
 

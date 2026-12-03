@@ -74,6 +74,8 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("PostgreSQL daily activity pla
 
     await updateActivity(userId, added!.id, { section: "plan", plan: first.plan, date: "2028-03-01" });
     await expect(createActivity(userId, first)).resolves.toEqual({ id: added!.id, created: false });
+    await expect(createActivity(userId, { ...first, date: "2028-03-01", plan: "Lainnya" }))
+      .rejects.toMatchObject({ status: 409 });
     expect((await getTaskDay(userId, date)).activities.map(({ plan }) => plan)).toEqual([second.plan]);
   });
 

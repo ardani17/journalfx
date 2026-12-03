@@ -65,6 +65,16 @@ test("uses Atomic Habits with account data and isolates both example controls", 
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
     await expect(edit).toBeFocused();
+    await edit.click();
+    await dialog.getByRole("button", { name: "Besok", exact: true }).click();
+    await dialog.getByRole("button", { name: "Simpan perubahan" }).click();
+    await expect(dialog).toBeHidden();
+    await page.getByRole("button", { name: "Buka Tanggal" }).click();
+    await expect(activity).toBeVisible();
+    await edit.click();
+    await dialog.getByRole("button", { name: "Hari ini", exact: true }).click();
+    await dialog.getByRole("button", { name: "Simpan perubahan" }).click();
+    await page.getByRole("button", { name: "Buka Tanggal" }).click();
     await page.getByRole("tab", { name: /2 Menit/ }).click();
     await expect(activity).toBeVisible();
     await page.getByLabel("Langkah perbaikan").fill("Siapkan buku sebelum tidur.");

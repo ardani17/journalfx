@@ -949,7 +949,12 @@ async function mountAtomicTasks(root, signal) {
                     }
                 });
                 if (!saved) return;
+                closeEditModal();
                 renderAll();
+                if (needsRefresh) {
+                    showToast('Perubahan tersimpan, tetapi jadwal belum diperbarui. Muat ulang halaman.', { isError: true });
+                    return;
+                }
                 if (moved) {
                     showToast(`Dipindahkan ke ${formatHumanDateID(newDate)}`, {
                         actionLabel: 'Buka Tanggal',
@@ -958,8 +963,9 @@ async function mountAtomicTasks(root, signal) {
                 } else {
                     showToast('Perubahan kegiatan disimpan');
                 }
+            } else {
+                closeEditModal();
             }
-            closeEditModal();
         });
 
         // 8. Modal Kelola Jenis
