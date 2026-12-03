@@ -7,6 +7,13 @@ const base: GoalInput = {
 };
 
 describe("goal-seeking compounding", () => {
+  it("recognizes a closing balance exactly equal to a decimal target", () => {
+    const input = { ...base, capital: 0.30, target: 0.33, risk: 10, maxTrades: 1 };
+    const run = simulateGoalCompounding(input, 17);
+    expect(run.main).toMatchObject({ status: "target", trade: 1, balance: 0.33 });
+    expect(run.reachedCount).toBe(goalPathCount);
+  });
+
   it("ends on the first closing balance at the target and allows a target reached at trade zero", () => {
     const run = simulateGoalCompounding({ ...base, target: 140 }, 17);
     expect(run.main).toMatchObject({ status: "target", trade: 2, balance: 144 });

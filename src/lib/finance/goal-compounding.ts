@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { D, Decimal } from "@/lib/money";
 import { mulberry32 } from "./montecarlo";
 
 export const goalPathCount = 150;
@@ -94,6 +95,7 @@ export interface GoalTrade {
   withdrawal: number;
   withdrawn: number;
   balance: number;
+  balanceExact: string;
   drawdown: number;
 }
 
@@ -115,16 +117,27 @@ function runPath(input: GoalInput, seed: number, sample?: GoalTrade[]) {
   const monthTrades = dayTrades * calendar.month;
   const periodTrades = { NONE: Infinity, DAILY: dayTrades, WEEKLY: dayTrades * calendar.week, MONTHLY: monthTrades }[input.withdrawalSchedule];
   const balances = new Float64Array(input.maxTrades + 1);
-  let balance = input.capital;
+  const zero = D(0);
+  const target = D(input.target);
+  const ruinFloor = D(input.capital).times(goalRuinFloor);
+  const riskFraction = D(input.risk).div(100);
+  const winFactor = riskFraction.times(input.rewardRisk);
+  const lossFactor = riskFraction.negated();
+  const feeFraction = D(input.feeRate).div(100);
+  const fixedFee = D(input.feeAmount);
+  const withdrawalFraction = D(input.withdrawalRate).div(100);
+  const fixedWithdrawal = D(input.withdrawalAmount);
+  const withdrawalFloor = D(input.withdrawalFloor);
+  let balance = D(input.capital);
   let periodOpening = balance;
-  let withdrawn = 0;
+  let withdrawn = zero;
   let withdrawalCount = 0;
   let wins = 0;
   let ratioToPeak = 1;
   let maxDrawdown = 0;
   let trade = 0;
-  let status: "target" | "ruin" | "limit" = balance >= input.target ? "target" : "limit";
-  balances[0] = balance;
+  let status: "target" | "ruin" | "limit" = balance.gte(target) ? "target" : "limit";
+  balances[0] = input.capital;
 
   while (trade < input.maxTrades && status === "limit") {
     trade++;
@@ -132,39 +145,41 @@ function runPath(input: GoalInput, seed: number, sample?: GoalTrade[]) {
     const throttled = input.throttle && (1 - ratioToPeak) * 100 >= input.throttleAt - 1e-9;
     const risk = input.risk * (throttled ? 0.5 : 1);
     const win = random() < input.winRate / 100;
-    const gross = opening * (risk / 100) * (win ? input.rewardRisk : -1);
-    const fee = input.feeType === "PERCENT" ? opening * (input.feeRate / 100) : input.feeAmount;
-    const net = Math.max(-opening, gross - fee);
-    balance = opening + net;
+    const gross = opening.times(win ? winFactor : lossFactor);
+    const fee = input.feeType === "PERCENT" ? opening.times(feeFraction) : fixedFee;
+    const net = Decimal.max(opening.negated(), (throttled ? gross.times(0.5) : gross).minus(fee));
+    balance = opening.plus(net);
     wins += Number(win);
 
     // Compound returns before withdrawals so cash outflows cannot trigger throttling.
-    ratioToPeak = Math.min(1, ratioToPeak * (balance / opening));
+    ratioToPeak = Math.min(1, ratioToPeak * (balance.toNumber() / opening.toNumber()));
     const drawdown = (1 - ratioToPeak) * 100;
     maxDrawdown = Math.max(maxDrawdown, drawdown);
 
-    let withdrawal = 0;
+    let withdrawal = zero;
     const period = Math.ceil(trade / periodTrades - 1e-9);
     if (input.withdrawalSchedule !== "NONE" && trade === Math.floor(period * periodTrades + 1e-9)) {
-      const profit = Math.max(0, balance - periodOpening);
-      const desired = input.withdrawalType === "PERCENT" ? profit * input.withdrawalRate / 100 : Math.min(profit, input.withdrawalAmount);
-      withdrawal = Math.min(desired, Math.max(0, balance - input.withdrawalFloor));
-      balance -= withdrawal;
-      withdrawn += withdrawal;
-      withdrawalCount += Number(withdrawal > 0);
+      const profit = Decimal.max(zero, balance.minus(periodOpening));
+      const desired = input.withdrawalType === "PERCENT" ? profit.times(withdrawalFraction) : Decimal.min(profit, fixedWithdrawal);
+      withdrawal = Decimal.min(desired, Decimal.max(zero, balance.minus(withdrawalFloor)));
+      balance = balance.minus(withdrawal);
+      withdrawn = withdrawn.plus(withdrawal);
+      withdrawalCount += Number(withdrawal.gt(zero));
       periodOpening = balance;
     }
 
-    balances[trade] = balance;
+    const closingBalance = balance.toNumber();
+    balances[trade] = closingBalance;
     if (sample) sample.push({
       trade, day: goalTradingDays(trade, dayTrades), month: Math.ceil(trade / monthTrades - 1e-9),
-      win, risk, throttled, fee, net, withdrawal, withdrawn, balance, drawdown,
+      win, risk, throttled, fee: fee.toNumber(), net: net.toNumber(), withdrawal: withdrawal.toNumber(),
+      withdrawn: withdrawn.toNumber(), balance: closingBalance, balanceExact: balance.toString(), drawdown,
     });
-    if (balance >= input.target) status = "target";
-    else if (balance <= input.capital * goalRuinFloor) status = "ruin";
+    if (balance.gte(target)) status = "target";
+    else if (balance.lte(ruinFloor)) status = "ruin";
   }
 
-  return { status, trade, balance, withdrawn, withdrawalCount, wins, maxDrawdown, balances };
+  return { status, trade, balance: balance.toNumber(), withdrawn: withdrawn.toNumber(), withdrawalCount, wins, maxDrawdown, balances };
 }
 
 function percentile(sorted: Float64Array | number[], fraction: number) {

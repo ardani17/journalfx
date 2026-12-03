@@ -28,6 +28,20 @@ Migration policy:
 - Destructive changes require a two-step expand/contract path documented in the migration notes.
 - Backup before applying migrations in production (see Backup/restore).
 
+The task request-scope migration (`20261203102000_task_request_scope`) is the expand
+step: it backfills existing keys and keeps the old `(dailyPlanId, requestId)`
+unique index. A database trigger gives old Prisma writers their historical
+daily-plan scope. Drain old application instances before applying this migration,
+then start the new version after it completes; mixed old and new server versions
+do not share reflection idempotency semantics. The new service resolves
+already-stored legacy retries by the account-owned request UUID, without
+inferring their operation from editable task fields. Older data did not store
+operation type, so a matching historical UUID is reserved for that account.
+New ordinary requests and reflection requests have separate keys. Keep the
+legacy index and trigger until a later contract migration.
+After the new version writes reflection keys, use a forward fix or a compatible
+database restore for rollback. An old binary cannot resolve the new keys.
+
 The shared Telegram bot migration (20261119030000) clears prior chat destinations
 and removes per-user bot tokens. For this cutover, back up the database, stop app
 instances using the per-user-token schema, apply the committed migrations, then

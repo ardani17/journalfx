@@ -78,7 +78,8 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
       )}
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(17rem,22rem)]">
         <ActivityList
-          key={date}
+          accountId={user.id}
+          key={`${user.id}:${date}`}
           date={date}
           activities={activities}
           strategies={strategies.map(({ id, name }) => ({ id, name }))}
@@ -92,7 +93,7 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
               <p className="text-xs text-muted">Pilih satu langkah kecil yang akan kamu lakukan besok.</p>
             </CardHeader>
             <CardContent>
-              <ReflectionForm key={date} date={date} reflection={reflection} />
+              <ReflectionForm key={`${user.id}:${date}`} accountId={user.id} date={date} reflection={reflection} />
             </CardContent>
           </Card>
           <Card>

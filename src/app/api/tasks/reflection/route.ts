@@ -8,8 +8,8 @@ export async function POST(req: Request) {
   try {
     const user = await requireUser();
     const input = await parseBody(req, reflectionActivitySchema);
-    const date = addUTCDays(calendarDate(new Date(), user.timezone), 1).toISOString().slice(0, 10);
-    const { id, created } = await createActivityFromReflection(user.id, input, date);
+    const tomorrow = addUTCDays(calendarDate(new Date(), user.timezone), 1).toISOString().slice(0, 10);
+    const { id, date, created } = await createActivityFromReflection(user.id, input, tomorrow);
     return ok({ id, date }, created ? 201 : 200);
   } catch (error) {
     return handleRouteError(error);

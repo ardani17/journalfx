@@ -60,14 +60,15 @@ test("uses Atomic Habits with account data and isolates both example controls", 
     await expect(activity).toContainText("Minum kopi");
     await page.getByRole("tab", { name: /2 Menit/ }).click();
     await expect(activity).toBeVisible();
+    await page.getByLabel("Langkah perbaikan").fill("Siapkan buku sebelum tidur.");
     await activity.getByRole("button", { name: "Tandai selesai" }).click();
     await expect(activity.getByRole("button", { name: "Tandai selesai" })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByLabel("Langkah perbaikan")).toHaveValue("Siapkan buku sebelum tidur.");
     await expect(page.locator("#identity-votes-count")).toHaveText("1");
     await expect(page.locator("#streak-current-badge")).toHaveText("Streak: 1 hari");
 
-    await page.getByLabel("Langkah perbaikan").fill("Siapkan buku sebelum tidur.");
     await page.getByRole("button", { name: "Jadikan Kegiatan Besok" }).click();
-    await page.getByRole("button", { name: "Lihat Besok" }).click();
+    await page.getByRole("button", { name: "Lihat Jadwal" }).click();
     await expect(page.locator(".task-list")).toContainText("Siapkan buku sebelum tidur.");
     await page.goto(`/tasks?date=${today}`);
     await expect(page.getByLabel("Langkah perbaikan")).toHaveValue("Siapkan buku sebelum tidur.");
@@ -101,6 +102,9 @@ test("uses Atomic Habits with account data and isolates both example controls", 
     await page.getByRole("button", { name: "Buka menu navigasi" }).click();
     await mobileMenu.getByRole("link", { name: "Tugas / Jadwal" }).click();
     await expect(activity).toBeVisible();
+    await page.getByRole("button", { name: "Reset Contoh", exact: true }).click();
+    await page.getByRole("button", { name: "Ya, Lanjutkan" }).click();
+    await expect(page.locator(".task-list")).toContainText("Baca 2 halaman buku Atomic Habits");
     await page.screenshot({ path: testInfo.outputPath("atomic-habits-mobile.png"), fullPage: true });
   } finally {
     await prisma.user.delete({ where: { id: user.id } });

@@ -62,7 +62,7 @@ export function handleRouteError(e: unknown) {
 const MAX_MULTIPART_BYTES = 8 * 1024 * 1024;
 
 /** Enforce a byte limit before a request parser buffers the full body. */
-export function limitRequestBody(req: Request, maxBytes: number, message: string) {
+export function limitRequestBody(req: Request, maxBytes: number, message: string, signal?: AbortSignal) {
   if (Number(req.headers.get("content-length")) > maxBytes) throw new ApiError(413, message);
 
   let received = 0;
@@ -72,21 +72,24 @@ export function limitRequestBody(req: Request, maxBytes: number, message: string
       if (received > maxBytes) controller.error(new ApiError(413, message));
       else controller.enqueue(chunk);
     },
-  })) ?? null;
+  }), { signal }) ?? null;
 }
 
 /** Limit the entire upload, including multipart metadata, before parsing it. */
-export async function parseUploadForm(req: Request): Promise<FormData> {
+export async function parseUploadForm(req: Request, signal?: AbortSignal): Promise<FormData> {
   const contentType = req.headers.get("content-type");
   if (!req.body || !contentType?.toLowerCase().startsWith("multipart/form-data;")) {
     throw new ApiError(400, "Unggahan file tidak valid.");
   }
-  const body = limitRequestBody(req, MAX_MULTIPART_BYTES, "Ukuran permintaan unggah maksimal 8 MB.");
+  const body = limitRequestBody(req, MAX_MULTIPART_BYTES, "Ukuran permintaan unggah maksimal 8 MB.", signal);
 
   try {
     return await new Response(body, { headers: { "content-type": contentType } }).formData();
   } catch (error) {
     if (error instanceof ApiError) throw error;
+    if (error instanceof DOMException && error.name === "TimeoutError") {
+      throw new ApiError(408, "Waktu unggah habis. Coba lagi.");
+    }
     throw new ApiError(400, "Unggahan file tidak valid.");
   }
 }

@@ -83,6 +83,7 @@ async function validatePlanFields(
   current?: { typeId: string | null; kind: TaskActivity["kind"]; strategyId: string | null },
 ) {
   let typeId = input.typeId;
+  let implicitDefault = false;
   if (typeId === undefined) {
     const kind = input.kind ?? "GENERAL";
     if (current?.kind === kind) {
@@ -90,6 +91,7 @@ async function validatePlanFields(
     } else {
       await ensureDefaultActivityTypes(db, userId);
       typeId = defaultActivityTypeId(userId, kind);
+      implicitDefault = true;
     }
   }
   const type = typeId ? await db.dailyActivityType.findUnique({
@@ -97,7 +99,8 @@ async function validatePlanFields(
     select: { kind: true, archivedAt: true },
   }) : null;
   if (typeId && (!type || (type.archivedAt && current?.typeId !== typeId))) {
-    throw new ApiError(404, "Jenis kegiatan tidak ditemukan");
+    if (!implicitDefault) throw new ApiError(404, "Jenis kegiatan tidak ditemukan");
+    typeId = null;
   }
   const explicitKind = input.typeId === undefined ? input.kind : undefined;
   const previousKind = current?.typeId === typeId ? current?.kind : undefined;
@@ -132,41 +135,70 @@ async function findOrCreateDay(tx: Prisma.TransactionClient, userId: string, dat
 }
 
 export async function createActivity(userId: string, input: CreateActivity) {
-  return prisma.$transaction((tx) => createActivityInDay(tx, userId, input));
+  return prisma.$transaction(async (tx) => {
+    const day = await findOrCreateDay(tx, userId, new Date(input.date));
+    const key = { dailyPlanId: day.id, requestId: input.requestId };
+    const where = { dailyPlanId_requestId: key };
+    const existing = await tx.dailyActivity.findUnique({ where, select: { id: true } });
+    if (existing) return { id: existing.id, created: false };
+
+    const fields = await validatePlanFields(tx, userId, input);
+    const { count } = await tx.dailyActivity.createMany({
+      data: { ...key, requestScope: activityRequestScope(day.id), ...fields },
+      skipDuplicates: true,
+    });
+    const { id } = await tx.dailyActivity.findUniqueOrThrow({ where, select: { id: true } });
+    return { id, created: count === 1 };
+  });
 }
 
-async function createActivityInDay(tx: Prisma.TransactionClient, userId: string, input: CreateActivity) {
-  const day = await findOrCreateDay(tx, userId, new Date(input.date));
-  const key = { dailyPlanId: day.id, requestId: input.requestId };
-  const where = { dailyPlanId_requestId: key };
-  const select = { id: true };
-  const existing = await tx.dailyActivity.findUnique({ where, select });
-  if (existing) return { id: existing.id, created: false };
+const requestActivitySelect = { id: true, dailyPlan: { select: { date: true } } } as const;
+const activityRequestPrefix = "activity:";
 
-  const fields = await validatePlanFields(tx, userId, input);
-  const { count } = await tx.dailyActivity.createMany({
-    data: { ...key, ...fields },
-    skipDuplicates: true,
-  });
-  const { id } = await tx.dailyActivity.findUniqueOrThrow({ where, select });
-  return { id, created: count === 1 };
+function activityRequestScope(dayId: string) {
+  return `${activityRequestPrefix}${dayId}`;
 }
 
 export async function createActivityFromReflection(userId: string, input: ReflectionActivity, tomorrow: string) {
   return prisma.$transaction(async (tx) => {
-    const result = await createActivityInDay(tx, userId, {
-      requestId: input.requestId,
-      date: tomorrow,
+    const requestScope = `reflection:${userId}`;
+    const requestId = input.requestId.toLowerCase();
+    const key = { requestScope, requestId: `reflection:${requestId}` };
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`${requestScope}:${requestId}`}, 0))`;
+    const existing = await tx.dailyActivity.findUnique({
+      where: { requestScope_requestId: key },
+      select: requestActivitySelect,
+    });
+    if (existing) return { id: existing.id, date: existing.dailyPlan.date.toISOString().slice(0, 10), created: false };
+
+    // Previous releases scoped retries by day and had no immutable reflection marker.
+    // Reserve historical UUIDs within their owner, excluding tasks created by the new writer.
+    const legacy = await tx.dailyActivity.findFirst({
+      where: {
+        requestId: { equals: requestId, mode: "insensitive" },
+        NOT: { requestScope: { startsWith: activityRequestPrefix } },
+        dailyPlan: { userId },
+      },
+      select: requestActivitySelect,
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    });
+    if (legacy) {
+      return { id: legacy.id, date: legacy.dailyPlan.date.toISOString().slice(0, 10), created: false };
+    }
+    const destination = await findOrCreateDay(tx, userId, new Date(tomorrow));
+    const fields = await validatePlanFields(tx, userId, {
       plan: input.reflection,
       priority: "HIGH",
       isTwoMinute: true,
       habitStacking: "Refleksi perbaikan 1% hari sebelumnya",
     });
-    if (result.created) {
-      const day = await findOrCreateDay(tx, userId, new Date(input.date));
-      await tx.dailyPlan.update({ where: { id: day.id }, data: { reflection: input.reflection } });
-    }
-    return result;
+    const { id } = await tx.dailyActivity.create({
+      data: { dailyPlanId: destination.id, ...key, ...fields },
+      select: { id: true },
+    });
+    const day = await findOrCreateDay(tx, userId, new Date(input.date));
+    await tx.dailyPlan.update({ where: { id: day.id }, data: { reflection: input.reflection } });
+    return { id, date: tomorrow, created: true };
   });
 }
 
@@ -178,7 +210,7 @@ export async function updateActivity(userId: string, id: string, input: UpdateAc
     if (input.section === "plan") {
       const current = await tx.dailyActivity.findUnique({
         where: owner,
-        select: { typeId: true, kind: true, dailyPlanId: true, strategyId: true },
+        select: { typeId: true, kind: true, dailyPlanId: true, strategyId: true, requestScope: true },
       });
       if (!current) throw new ApiError(404, "Kegiatan tidak ditemukan");
       data = await validatePlanFields(tx, userId, input, current);
@@ -186,6 +218,9 @@ export async function updateActivity(userId: string, id: string, input: UpdateAc
         const target = await findOrCreateDay(tx, userId, new Date(input.date));
         if (target.id !== current.dailyPlanId) {
           data.dailyPlanId = target.id;
+          if (current.requestScope.startsWith(activityRequestPrefix)) {
+            data.requestScope = activityRequestScope(target.id);
+          }
           data.movedAt = new Date();
         }
       }

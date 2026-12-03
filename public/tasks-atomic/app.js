@@ -10,6 +10,9 @@ async function mountAtomicTasks(root, signal) {
     let busy = false;
     let identityEdited = false;
     const pendingRequests = new Map();
+    const accountReflectionDrafts = new Map();
+    const demoReflectionDrafts = new Map();
+    const reflectionDrafts = () => demoMode ? demoReflectionDrafts : accountReflectionDrafts;
 
     const BULAN_PENDEK = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
     const BULAN_PANJANG = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
@@ -234,7 +237,7 @@ async function mountAtomicTasks(root, signal) {
         } else {
             busy = true;
             try {
-                applyAccountSnapshot(await loadAccount(date));
+                applyAccountSnapshot(await loadAccount(date, accountId));
                 accountDate = state.selectedDate;
             } catch (error) {
                 reportError(error);
@@ -257,8 +260,8 @@ async function mountAtomicTasks(root, signal) {
         const key = idempotent ? JSON.stringify([path, data]) : undefined;
         if (key && !pendingRequests.has(key)) pendingRequests.set(key, crypto.randomUUID());
         try {
-            const result = await request(path, method, key ? { ...data, requestId: pendingRequests.get(key) } : data);
-            applyAccountSnapshot(await loadAccount(state.selectedDate));
+            const result = await request(path, method, key ? { ...data, requestId: pendingRequests.get(key) } : data, false, accountId);
+            applyAccountSnapshot(await loadAccount(state.selectedDate, accountId));
             if (key) pendingRequests.delete(key);
             return result ?? true;
         } catch (error) {
@@ -269,7 +272,10 @@ async function mountAtomicTasks(root, signal) {
         }
     }
 
-    const identityWriter = createIdentityWriter(reportError);
+    const identityWriter = createIdentityWriter(
+        identity => request('/atomic', 'PATCH', { identity }, true, accountId),
+        reportError,
+    );
     signal.addEventListener('abort', () => { void identityWriter.flush(); }, { once: true });
 
     async function openDemo(demoState) {
@@ -280,6 +286,7 @@ async function mountAtomicTasks(root, signal) {
             busy = false;
         }
         demoMode = true;
+        demoReflectionDrafts.clear();
         state = demoState;
         saveDemoState();
         updateURL();
@@ -291,7 +298,7 @@ async function mountAtomicTasks(root, signal) {
         if (busy || !demoMode) return;
         busy = true;
         try {
-            const snapshot = await loadAccount(accountDate);
+            const snapshot = await loadAccount(accountDate, accountId);
             applyAccountSnapshot(snapshot, true);
             demoMode = false;
             identityEdited = false;
@@ -561,7 +568,9 @@ async function mountAtomicTasks(root, signal) {
 
     function renderReflection() {
         const textarea = find('reflection-textarea');
-        textarea.value = state.reflectionsByDate[state.selectedDate] || '';
+        const date = state.selectedDate;
+        const value = reflectionDrafts().get(date) ?? state.reflectionsByDate[date] ?? '';
+        if (textarea.value !== value) textarea.value = value;
     }
 
     function renderHistory() {
@@ -976,21 +985,29 @@ async function mountAtomicTasks(root, signal) {
         });
 
         // 9. Refleksi 1% & Konversi Langsung ke Kegiatan Besok
+        listen(find('reflection-textarea'), 'input', (e) => {
+            reflectionDrafts().set(state.selectedDate, e.target.value);
+        });
+
         listen(find('reflection-form'), 'submit', async (e) => {
             e.preventDefault();
-            const val = find('reflection-textarea').value.trim();
+            const draft = find('reflection-textarea').value;
+            const val = draft.trim();
             const date = state.selectedDate;
             const saved = await persist({
                 path: '/reflection', method: 'PUT', data: { date, reflection: val },
             }, () => { state.reflectionsByDate[date] = val; });
             if (!saved) return;
+            if (reflectionDrafts().get(date) === draft) reflectionDrafts().delete(date);
+            renderReflection();
             renderHistory();
             showToast('Refleksi langkah perbaikan 1% disimpan');
         });
 
         listen(find('btn-reflection-to-tomorrow'), 'click', async () => {
             const textarea = find('reflection-textarea');
-            const val = textarea.value.trim();
+            const draft = textarea.value;
+            const val = draft.trim();
             if (!val) {
                 showToast('Tuliskan langkah perbaikan terlebih dahulu', { isError: true });
                 textarea.focus();
@@ -998,10 +1015,11 @@ async function mountAtomicTasks(root, signal) {
             }
 
             const tomorrowISO = getOffsetISO(1);
+            const date = state.selectedDate;
             const defaultCat = state.categories[0] ? state.categories[0].id : 'cat-pribadi';
 
             const saved = await persist({
-                path: '/reflection', method: 'POST', data: { date: state.selectedDate, reflection: val }, idempotent: true,
+                path: '/reflection', method: 'POST', data: { date, reflection: val }, idempotent: true,
             }, () => {
                 state.reflectionsByDate[state.selectedDate] = val;
                 getTasksForDate(tomorrowISO).unshift({
@@ -1015,10 +1033,12 @@ async function mountAtomicTasks(root, signal) {
                 });
             });
             if (!saved) return;
+            if (reflectionDrafts().get(date) === draft) reflectionDrafts().delete(date);
             renderAll();
-            showToast('Refleksi ditambahkan ke jadwal Besok!', {
-                actionLabel: 'Lihat Besok',
-                onAction: () => navigate(saved.date ?? tomorrowISO)
+            const savedDate = saved.date ?? tomorrowISO;
+            showToast(`Refleksi dijadwalkan pada ${formatHumanDateID(savedDate)}.`, {
+                actionLabel: 'Lihat Jadwal',
+                onAction: () => navigate(savedDate)
             });
         });
 

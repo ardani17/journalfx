@@ -78,6 +78,8 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("PostgreSQL daily activity pla
     const date = "2028-02-29";
     const tomorrow = "2028-03-01";
     const input = { date, requestId: randomUUID(), reflection: "Siapkan buku." };
+    await listActivityTypes(userId);
+    await archiveActivityType(userId, `${userId}:GENERAL`);
     const [created, replay] = await Promise.all([
       createActivityFromReflection(userId, input, tomorrow),
       createActivityFromReflection(userId, input, tomorrow),
@@ -89,6 +91,10 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("PostgreSQL daily activity pla
     await updateActivity(userId, created.id, { section: "realization", status: "NOT_COMPLETED", actualNotes: "Sudah disiapkan sebagian." });
     await updateActivity(userId, created.id, { section: "completion", completed: true });
     await updateActivity(userId, created.id, { section: "plan", date, plan: input.reflection });
+    await expect(createActivityFromReflection(userId, { ...input, requestId: input.requestId.toUpperCase() }, "2028-03-02")).resolves.toEqual({
+      id: created.id, date, created: false,
+    });
+    expect(await prisma.dailyPlan.count({ where: { userId } })).toBe(2);
     expect((await getTaskDay(userId, tomorrow)).activities).toEqual([]);
     expect((await getTaskDay(userId, date)).activities[0]).toMatchObject({
       id: created.id,
@@ -96,6 +102,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("PostgreSQL daily activity pla
       isTwoMinute: true,
       habitStacking: "Refleksi perbaikan 1% hari sebelumnya",
       status: "COMPLETED",
+      type: null,
       actualNotes: "Sudah disiapkan sebagian.",
     });
   });

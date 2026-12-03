@@ -47,6 +47,8 @@ export interface MonteCarloResult {
   caveat: string | null;
 }
 
+export class MonteCarloRangeError extends RangeError {}
+
 export function monteCarlo(input: MonteCarloInput): MonteCarloResult {
   const { historicalR, startingBalance, tradesPerPath, maxDdPct, seed } = input;
   const n = historicalR.length;
@@ -56,6 +58,7 @@ export function monteCarlo(input: MonteCarloInput): MonteCarloResult {
   if (n === 0) {
     throw new Error("Belum ada trade historis — Monte Carlo butuh minimal 1 trade");
   }
+  if (!Number.isFinite(startingBalance)) throw new MonteCarloRangeError();
 
   const paths: number[][] = [];
   let ruinCount = 0;
@@ -69,6 +72,7 @@ export function monteCarlo(input: MonteCarloInput): MonteCarloResult {
     for (let t = 0; t < tradesPerPath; t++) {
       const r = historicalR[Math.floor(rnd() * n)]!;
       equity = equity * (1 + r * riskPct);
+      if (!Number.isFinite(equity)) throw new MonteCarloRangeError();
       if (equity < 0) equity = 0;
       if (equity > peak) peak = equity;
       const dd = peak > 0 ? ((peak - equity) / peak) * 100 : 0;

@@ -1,11 +1,14 @@
 const priorityValues = { Tinggi: "HIGH", Sedang: "MEDIUM", Rendah: "LOW" };
 
-export async function request(path, method = "GET", body, keepalive = false) {
+export async function request(path, method = "GET", body, keepalive = false, accountId) {
+    const headers = new Headers();
+    if (body !== undefined) headers.set("Content-Type", "application/json");
+    if (accountId) headers.set("X-Task-Account", accountId);
     const response = await fetch(`/api/tasks${path}`, {
         method,
         cache: "no-store",
         keepalive,
-        headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+        headers,
         body: body === undefined ? undefined : JSON.stringify(body),
     });
     const result = await response.json();
@@ -13,8 +16,8 @@ export async function request(path, method = "GET", body, keepalive = false) {
     return result.data;
 }
 
-export function loadAccount(date) {
-    return request(date ? `/atomic?date=${encodeURIComponent(date)}` : "/atomic");
+export function loadAccount(date, accountId) {
+    return request(date ? `/atomic?date=${encodeURIComponent(date)}` : "/atomic", "GET", undefined, false, accountId);
 }
 
 export function taskFields(task, date) {
@@ -28,7 +31,7 @@ export function taskFields(task, date) {
     };
 }
 
-export function createIdentityWriter(onError) {
+export function createIdentityWriter(save, onError) {
     let draft;
     let timer;
     let writing = Promise.resolve();
@@ -39,7 +42,7 @@ export function createIdentityWriter(onError) {
         const identity = draft;
         draft = undefined;
         writing = writing
-            .then(() => request("/atomic", "PATCH", { identity }, true))
+            .then(() => save(identity))
             .catch(error => onError(error, identity));
         return writing;
     }

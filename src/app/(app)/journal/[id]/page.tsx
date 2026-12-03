@@ -100,6 +100,7 @@ function serializeTrade(t: SavedTrade, timezone: string): TradeDTO {
       kind: a.kind,
       fileName: a.fileName,
       createdAt: a.createdAt.toISOString(),
+      pendingDeletion: a.deleteRequestedAt !== null,
     })),
   };
 }

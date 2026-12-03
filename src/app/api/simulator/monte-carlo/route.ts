@@ -1,20 +1,31 @@
 import { z } from "zod";
 import { requireUser } from "@/server/auth";
 import { runMonteCarlo } from "@/server/services/portfolio";
-import { handleRouteError, ok, parseBody } from "@/lib/api";
+import { fail, handleRouteError, limitRequestBody, ok, parseBody } from "@/lib/api";
 
 const mcSchema = z.object({
   riskPctPerTrade: z.coerce.number().min(0.1).max(10).optional(),
-  tradesPerPath: z.coerce.number().int().min(10).max(520).optional(),
-  paths: z.coerce.number().int().min(100).max(5000).optional(),
+  tradesPerPath: z.coerce.number().int().min(10).max(520).default(52),
+  paths: z.coerce.number().int().min(100).max(5000).default(800),
   seed: z.coerce.number().int().optional(),
+}).refine(({ paths, tradesPerPath }) => paths * tradesPerPath <= 100_000, {
+  message: "Kurangi jumlah jalur atau trade. Maksimal 100.000 langkah simulasi per permintaan.",
 });
+
+const activeSimulationUsers = new Set<string>();
 
 export async function POST(req: Request) {
   try {
     const user = await requireUser();
-    const input = await parseBody(req, mcSchema);
-    const r = await runMonteCarlo(user.id, input);
+    const body = limitRequestBody(req, 4096, "Permintaan simulasi terlalu besar.");
+    const input = await parseBody(new Response(body), mcSchema);
+    if (activeSimulationUsers.size >= 2 || activeSimulationUsers.has(user.id)) {
+      return fail(429, "Simulasi sedang sibuk. Coba lagi sebentar.");
+    }
+    activeSimulationUsers.add(user.id);
+    const r = await runMonteCarlo(user.id, input).finally(() => {
+      activeSimulationUsers.delete(user.id);
+    });
     return ok({
       p10: r.p10,
       p50: r.p50,

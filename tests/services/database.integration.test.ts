@@ -196,7 +196,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("PostgreSQL financial integrat
     await expect(getTrade(second.id, trade.id)).rejects.toMatchObject({ status: 404 });
     await expect(getAccount(second.id, accountId)).rejects.toMatchObject({ status: 404 });
     await expect(updateAccount(second.id, accountId, { name: "Foreign edit" })).rejects.toMatchObject({ status: 404 });
-    await expect(readAttachment(second.id, attachment.id)).rejects.toMatchObject({ status: 403 });
+    await expect(readAttachment(second.id, attachment.id)).rejects.toMatchObject({ status: 404 });
     expect((await listTrades(second.id, { limit: 10, offset: 0 })).total).toBe(0);
   });
 

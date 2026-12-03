@@ -36,6 +36,13 @@ export async function proxy(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "Permintaan tidak diizinkan." }, { status: 403 });
   }
 
+  if (pathname === "/api/tasks" || pathname.startsWith("/api/tasks/") || pathname === "/api/strategies") {
+    const taskAccount = req.headers.get("x-task-account");
+    if (taskAccount !== null && taskAccount !== session.sub) {
+      return NextResponse.json({ ok: false, error: "Akun telah berubah. Muat ulang halaman jadwal." }, { status: 409 });
+    }
+  }
+
   return NextResponse.next();
 }
 

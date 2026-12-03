@@ -14,7 +14,7 @@ export const statusLabels = {
   NOT_COMPLETED: "Tidak terlaksana",
 } satisfies Record<TaskActivity["status"], string>;
 
-export function useTaskMutation() {
+export function useTaskMutation(accountId: string) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -25,7 +25,11 @@ export function useTaskMutation() {
     try {
       const response = await fetch(url, {
         method,
-        ...(body && { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+        headers: {
+          "x-task-account": accountId,
+          ...(body && { "content-type": "application/json" }),
+        },
+        ...(body && { body: JSON.stringify(body) }),
       });
       const result = await response.json();
       if (!response.ok || !result.ok) {
@@ -45,7 +49,8 @@ export function useTaskMutation() {
   return { save, pending, error };
 }
 
-export function PlanForm({ date, activity, strategies, types, defaultTypeId = "", onClose }: {
+export function PlanForm({ accountId, date, activity, strategies, types, defaultTypeId = "", onClose }: {
+  accountId: string;
   date: string;
   activity?: TaskActivity;
   strategies: StrategyOption[];
@@ -66,7 +71,7 @@ export function PlanForm({ date, activity, strategies, types, defaultTypeId = ""
   const trading = selectedType?.kind === "TRADING";
   const storedStrategyIds = new Set(strategies.map((strategy) => strategy.id));
   const strategyOptions = [...strategies, ...addedStrategies.filter((strategy) => !storedStrategyIds.has(strategy.id))];
-  const { save, pending, error } = useTaskMutation();
+  const { save, pending, error } = useTaskMutation(accountId);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -124,6 +129,7 @@ export function PlanForm({ date, activity, strategies, types, defaultTypeId = ""
       </form>
       {strategyOpen && (
         <NewStrategyDialog
+          accountId={accountId}
           onClose={() => setStrategyOpen(false)}
           onCreated={(strategy) => {
             setAddedStrategies((options) => [...options, strategy]);
@@ -136,9 +142,9 @@ export function PlanForm({ date, activity, strategies, types, defaultTypeId = ""
   );
 }
 
-export function RealizationForm({ activity, onClose }: { activity: TaskActivity; onClose: () => void }) {
+export function RealizationForm({ accountId, activity, onClose }: { accountId: string; activity: TaskActivity; onClose: () => void }) {
   const id = useId();
-  const { save, pending, error } = useTaskMutation();
+  const { save, pending, error } = useTaskMutation(accountId);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -184,9 +190,9 @@ export function RealizationForm({ activity, onClose }: { activity: TaskActivity;
   );
 }
 
-export function ReflectionForm({ date, reflection }: { date: string; reflection: string | null }) {
+export function ReflectionForm({ accountId, date, reflection }: { accountId: string; date: string; reflection: string | null }) {
   const id = useId();
-  const { save, pending, error } = useTaskMutation();
+  const { save, pending, error } = useTaskMutation(accountId);
   const [saved, setSaved] = useState(false);
 
   async function submit(event: FormEvent<HTMLFormElement>) {

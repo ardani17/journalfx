@@ -46,8 +46,9 @@ export function projectedGoalMilestones(
   { rows }: Pick<GoalResult, "rows">,
 ) {
   return amounts.map((amount) => {
-    const threshold = amount.toNumber();
-    const trade = initialCapital >= threshold ? 0 : rows.find((row) => row.balance >= threshold)?.trade ?? null;
+    const trade = D(initialCapital).gte(amount)
+      ? 0
+      : rows.find((row) => D(row.balanceExact).gte(amount))?.trade ?? null;
     return { amount, trade };
   });
 }

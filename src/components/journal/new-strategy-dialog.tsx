@@ -7,7 +7,8 @@ import { Dialog } from "@/components/ui/misc";
 
 export type StrategyOption = { id: string; name: string };
 
-export function NewStrategyDialog({ onClose, onCreated }: {
+export function NewStrategyDialog({ accountId, onClose, onCreated }: {
+  accountId?: string;
   onClose: () => void;
   onCreated: (strategy: StrategyOption) => void;
 }) {
@@ -30,7 +31,10 @@ export function NewStrategyDialog({ onClose, onCreated }: {
     try {
       const response = await fetch("/api/strategies", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "content-type": "application/json",
+          ...(accountId ? { "x-task-account": accountId } : {}),
+        },
         body: JSON.stringify({ name }),
       });
       const body = await response.json();

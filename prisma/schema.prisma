@@ -282,6 +282,7 @@ model TradeAttachment {
   sizeBytes Int
   storagePath String // private storage, served only through authenticated route
   createdAt DateTime       @default(now())
+  deleteRequestedAt DateTime?
 
   @@index([tradeId])
 }
@@ -734,6 +735,7 @@ model DailyActivity {
   dailyPlanId     String
   dailyPlan       DailyPlan           @relation(fields: [dailyPlanId], references: [id], onDelete: Cascade)
   requestId       String
+  requestScope    String
   plan            String
   kind            DailyActivityKind
   typeId          String?
@@ -749,6 +751,7 @@ model DailyActivity {
   actualNotes     String?
   createdAt       DateTime            @default(now())
 
+  @@unique([requestScope, requestId])
   @@unique([dailyPlanId, requestId])
   @@index([dailyPlanId, createdAt, id])
   @@index([typeId])
