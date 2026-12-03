@@ -230,8 +230,8 @@ export function tradeFilterWhere(userId: string, filter: Omit<ListTradesFilter, 
   };
 }
 
-export async function tradeIdsWithCheckedItem(userId: string, tradeIds: string[]) {
-  const rows = tradeIds.length ? await prisma.$queryRaw<{ tradeId: string }[]>`
+export async function tradeIdsWithCheckedItem(userId: string, tradeIds: string[], db: Prisma.TransactionClient = prisma) {
+  const rows = tradeIds.length ? await db.$queryRaw<{ tradeId: string }[]>`
     SELECT j."tradeId"
     FROM "TradeJournal" j
     JOIN "Trade" t ON t."id" = j."tradeId"

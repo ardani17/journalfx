@@ -11,7 +11,10 @@ import { GET as getBot, POST as createLink } from "@/app/api/notifications/chann
 import { POST as testDelivery, PUT as updatePreferences } from "@/app/api/notifications/channels/route";
 import { POST as webhook } from "@/app/api/integrations/telegram/webhook/route";
 import { POST as reminders } from "@/app/api/internal/telegram/reminders/route";
-import { runTelegramReminders } from "@/server/services/telegram-reminders";
+import { runTelegramReminders as scanReminders } from "@/server/services/telegram-reminders";
+import { createPrismaClient } from "../../prisma/client";
+
+const runTelegramReminders = async () => (await scanReminders(prisma)).result;
 
 vi.mock("@/server/auth", () => ({ requireUser: vi.fn() }));
 
@@ -402,6 +405,31 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("Telegram linking and outbound
       expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("wraps the scheduler scan after a partial tick and uses a bounded database client", async () => {
+    const users = await Promise.all([createUser(), createUser()]);
+    const [first, last] = users.map(({ id }) => `qa-cursor-${id}`).sort() as [string, string];
+    await prisma.notificationChannel.createMany({ data: users.map(({ id }, index) => ({
+      id: `qa-cursor-${id}`, userId: id, telegramChatId: String(randomInt(3_000_000_000, 4_000_000_000) + index),
+      reminderEnabled: true,
+    })) });
+    const db = createPrismaClient(undefined, 5_000);
+    try {
+      expect(await db.$queryRaw`SHOW statement_timeout`).toEqual([{ statement_timeout: "5s" }]);
+      const scans = vi.spyOn(db.notificationChannel, "findMany");
+      try {
+        await scanReminders(db, first);
+        expect(scans.mock.calls.slice(0, 3).map(([query]) => query?.where?.id)).toEqual([
+          { gt: first }, { gt: last }, { gt: "", lte: first },
+        ]);
+      } finally {
+        scans.mockRestore();
+      }
+    } finally {
+      await db.$disconnect();
+      await prisma.notificationChannel.deleteMany({ where: { id: { in: [first, last] } } });
     }
   });
 

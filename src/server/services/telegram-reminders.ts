@@ -19,45 +19,51 @@ function slotWindow(now: Date, timezone: string) {
   return { date, hour: Number(local.slice(11, 13)), times };
 }
 
-async function incompleteJournals(userId: string, start: Date, end: Date, now: Date, withinBudget: () => boolean) {
+async function incompleteJournals(db: typeof prisma, userId: string, start: Date, end: Date, now: Date, withinBudget: () => boolean) {
   let count = 0;
   let after = "";
   while (withinBudget()) {
-    const trades = await prisma.trade.findMany({
+    const trades = await db.trade.findMany({
       where: { userId, status: "CLOSED", exitAt: { gte: start, lt: end, lte: now }, id: { gt: after } },
       select: { id: true, journal: { select: journalCompletionSelect } },
       orderBy: { id: "asc" }, take: 200,
     });
-    const checked = await tradeIdsWithCheckedItem(userId, trades.map(({ id }) => id));
+    const checked = await tradeIdsWithCheckedItem(userId, trades.map(({ id }) => id), db);
     count += trades.filter(({ id, journal }) => !isTradeJournalComplete(journal, checked.has(id))).length;
     if (trades.length < 200) return count;
     after = trades[trades.length - 1]!.id;
   }
 }
 
-export async function runTelegramReminders() {
+export async function runTelegramReminders(db: typeof prisma, after = "") {
   const deadline = performance.now() + 40_000;
   const withinBudget = () => performance.now() < deadline;
   const now = new Date();
   const result = { processed: 0, sent: 0, skipped: 0, failed: 0, incomplete: false };
   const origin = getAppOrigin();
   const windows = new Map<string, ReturnType<typeof slotWindow>>();
-  let after = "";
-  // ponytail: scan opted-in channels; index a next-due timestamp if a tick no longer fits its budget.
+  const startingAfter = after;
+  let wrapped = false;
+  // ponytail: round-robin across ticks; index next-due timestamps if due volume outgrows catch-up.
   for (;;) {
     if (!withinBudget()) {
       result.incomplete = true;
       break;
     }
-    const channels = await prisma.notificationChannel.findMany({
-      where: { id: { gt: after }, isActive: true, reminderEnabled: true, telegramChatId: { not: null } },
+    const channels = await db.notificationChannel.findMany({
+      where: { id: { gt: after, ...(wrapped && { lte: startingAfter }) }, isActive: true, reminderEnabled: true, telegramChatId: { not: null } },
       select: {
         id: true, userId: true, telegramChatId: true, quietStartHour: true, quietEndHour: true,
         reminderMorning: true, reminderNoon: true, reminderNight: true, user: { select: { timezone: true } },
       },
       orderBy: { id: "asc" }, take: 4,
     });
-    if (!channels.length) break;
+    if (!channels.length) {
+      if (wrapped || !startingAfter) break;
+      wrapped = true;
+      after = "";
+      continue;
+    }
     after = channels[channels.length - 1]!.id;
     await Promise.all(channels.map(async (channel) => {
       result.processed++;
@@ -70,7 +76,7 @@ export async function runTelegramReminders() {
 
         const { date } = window;
         const noticeId = (slot: typeof slots[number]) => `${reminderKind}:${userId}:${date}:${slot}`;
-        const claimed = await prisma.notification.findMany({
+        const claimed = await db.notification.findMany({
           where: { userId, id: { in: due.map(noticeId) }, telegramClaimedAt: { not: null } },
           select: { id: true },
         });
@@ -79,8 +85,8 @@ export async function runTelegramReminders() {
 
         const { start, end } = zonedPeriod("DAILY", now, timezone);
         const [journals, tasks] = await Promise.all([
-          incompleteJournals(userId, start, end, now, withinBudget),
-          prisma.dailyActivity.count({ where: { status: "PENDING", dailyPlan: { userId, date: new Date(date) } } }),
+          incompleteJournals(db, userId, start, end, now, withinBudget),
+          db.dailyActivity.count({ where: { status: "PENDING", dailyPlan: { userId, date: new Date(date) } } }),
         ]);
         if (journals === undefined || !withinBudget()) { result.incomplete = true; return; }
         if (!journals && !tasks) { result.skipped++; return; }
@@ -104,7 +110,7 @@ export async function runTelegramReminders() {
             continue;
           }
           const id = noticeId(slot);
-          await prisma.notification.createMany({
+          await db.notification.createMany({
             data: { id, userId, kind: reminderKind, title: "Pengingat Jurnal & Tugas", readAt: now },
             skipDuplicates: true,
           });
@@ -116,7 +122,7 @@ export async function runTelegramReminders() {
               const latest = slotWindow(at, timezone);
               return latest.date === date && latest.times.has(time);
             },
-          });
+          }, db);
           if (delivery.delivered) result.sent++;
           else if (delivery.suppressed) result.skipped++;
           else result.failed++;
@@ -125,7 +131,7 @@ export async function runTelegramReminders() {
         result.failed++;
       }
     }));
-    if (channels.length < 4) break;
+    if (channels.length < 4 && (wrapped || !startingAfter)) break;
   }
-  return result;
+  return { result, nextCursor: result.incomplete ? after : "" };
 }

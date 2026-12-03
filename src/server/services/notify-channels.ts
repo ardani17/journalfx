@@ -198,15 +198,16 @@ export async function dispatchNotification(
   notificationId: string,
   userTimezone = DEFAULT_TZ,
   reminder?: ReminderDelivery,
+  db = prisma,
 ): Promise<DispatchResult> {
   const token = botToken();
   if (!token) return { delivered: false, suppressed: "not-configured" };
   const [notice, destination] = await Promise.all([
-    prisma.notification.findUnique({
+    db.notification.findUnique({
       where: { id: notificationId, userId },
       select: { title: true, body: true, severity: true },
     }),
-    prisma.notificationChannel.findUnique({
+    db.notificationChannel.findUnique({
       where: { userId },
       select: { telegramChatId: true, quietStartHour: true, quietEndHour: true, isActive: true },
     }),
@@ -219,14 +220,14 @@ export async function dispatchNotification(
 
   // Commit the claim before calling Telegram. A timeout can mean the message was delivered.
   const claim = { id: notificationId, userId, telegramClaimedAt: new Date() };
-  const { count } = await prisma.notification.updateMany({
+  const { count } = await db.notification.updateMany({
     where: { id: notificationId, userId, telegramClaimedAt: null }, data: { telegramClaimedAt: claim.telegramClaimedAt },
   });
   if (!count) return { delivered: false, suppressed: "duplicate" };
 
   let delivery: "pending" | "attempted" | "released" = "pending";
   try {
-    return await prisma.$transaction(async (tx): Promise<DispatchResult> => {
+    return await db.$transaction(async (tx): Promise<DispatchResult> => {
       // Keep the chat bound to this account throughout dispatch.
       const [channel] = await tx.$queryRaw<DeliveryChannel[]>`
         SELECT c."telegramChatId", c."quietStartHour", c."quietEndHour", c."isActive",
@@ -250,7 +251,7 @@ export async function dispatchNotification(
   } finally {
     if (delivery === "pending") {
       delivery = "released";
-      if (reminder) await prisma.notification.updateMany({ where: claim, data: { telegramClaimedAt: null } });
+      if (reminder) await db.notification.updateMany({ where: claim, data: { telegramClaimedAt: null } });
     }
   }
 }

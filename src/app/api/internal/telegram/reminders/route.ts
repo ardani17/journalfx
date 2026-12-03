@@ -2,9 +2,12 @@ import { timingSafeEqual } from "node:crypto";
 import { fail, ok } from "@/lib/api";
 import { runTelegramReminders } from "@/server/services/telegram-reminders";
 import { telegramConfigured } from "@/server/services/notify-channels";
+import { createPrismaClient } from "../../../../../../prisma/client";
 
-// ponytail: this guards the single Compose app process; the DB claim still guards sends across processes.
+const reminderDb = createPrismaClient(undefined, 5_000);
+// ponytail: this cursor and guard live in the single Compose process; DB claims dedupe across processes.
 let running = false;
+let cursor = "";
 
 export async function POST(req: Request) {
   const configured = process.env.TELEGRAM_REMINDER_SECRET?.trim();
@@ -20,7 +23,8 @@ export async function POST(req: Request) {
   const started = performance.now();
   const durationMs = () => Math.round(performance.now() - started);
   try {
-    const result = await runTelegramReminders();
+    const { result, nextCursor } = await runTelegramReminders(reminderDb, cursor);
+    cursor = nextCursor;
     console.info("[telegram:reminders]", { ...result, durationMs: durationMs() });
     return ok(result);
   } catch {
