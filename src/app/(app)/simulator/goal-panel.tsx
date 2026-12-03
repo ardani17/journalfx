@@ -158,7 +158,7 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
     try {
       const response = await fetch("/api/roadmap", {
         method: "PATCH",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", "x-roadmap-account": userId },
         body: JSON.stringify({ goalPlan: { input, seed } }),
       });
       const body = await response.json();

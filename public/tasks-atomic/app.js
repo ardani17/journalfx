@@ -8,6 +8,7 @@ async function mountAtomicTasks(root, signal) {
     let accountDate;
     let demoMode = false;
     let busy = false;
+    let needsRefresh = false;
     let identityEdited = false;
     const pendingRequests = new Map();
     const accountReflectionDrafts = new Map();
@@ -213,10 +214,16 @@ async function mountAtomicTasks(root, signal) {
             ...display, selectedDate, categories, tasksByDate, reflectionsByDate, stats,
             identityStatement: !reset && identityEdited ? state.identityStatement : identityStatement,
         };
+        needsRefresh = false;
         if (!categories.some(({ id }) => id === state.filterCategory)) state.filterCategory = 'all';
     }
 
     function reportError(error) {
+        if (error.sessionChanged) {
+            document.body.hidden = true;
+            location.reload();
+            return;
+        }
         showToast(error.message || 'Jadwal belum bisa dimuat. Coba lagi.', { isError: true });
     }
 
@@ -256,13 +263,24 @@ async function mountAtomicTasks(root, signal) {
             return true;
         }
         if (busy) return false;
+        if (needsRefresh) {
+            await navigate(state.selectedDate);
+            showToast(needsRefresh ? 'Jadwal belum diperbarui. Coba lagi.' : 'Jadwal sudah diperbarui. Ulangi tindakan jika masih diperlukan.');
+            return false;
+        }
         busy = true;
         const key = idempotent ? JSON.stringify([path, data]) : undefined;
         if (key && !pendingRequests.has(key)) pendingRequests.set(key, crypto.randomUUID());
         try {
             const result = await request(path, method, key ? { ...data, requestId: pendingRequests.get(key) } : data, false, accountId);
-            applyAccountSnapshot(await loadAccount(state.selectedDate, accountId));
             if (key) pendingRequests.delete(key);
+            try {
+                applyAccountSnapshot(await loadAccount(state.selectedDate, accountId));
+            } catch (error) {
+                if (error.sessionChanged) reportError(error);
+                needsRefresh = true;
+                showToast('Perubahan tersimpan, tetapi jadwal belum diperbarui. Muat ulang halaman.', { isError: true });
+            }
             return result ?? true;
         } catch (error) {
             reportError(error);
@@ -327,9 +345,10 @@ async function mountAtomicTasks(root, signal) {
        ========================================================================== */
     function calculateStats() {
         if (!demoMode) return state.stats;
+        const today = getTodayISO();
         let totalCompletedAllTime = 0;
-        Object.values(state.tasksByDate).forEach(list => {
-            if (Array.isArray(list)) {
+        Object.entries(state.tasksByDate).forEach(([date, list]) => {
+            if (date <= today && Array.isArray(list)) {
                 list.forEach(t => {
                     if (t.completed) totalCompletedAllTime++;
                 });
@@ -342,7 +361,6 @@ async function mountAtomicTasks(root, signal) {
         };
 
         // Current Streak (dihitung mundur dari hari ini atau kemarin jika hari ini belum selesai)
-        const today = getTodayISO();
         const yesterday = getOffsetISO(-1);
         let currentStreak = 0;
         let checkOffset = hasDoneOnDate(today) ? 0 : (hasDoneOnDate(yesterday) ? -1 : null);
@@ -356,7 +374,7 @@ async function mountAtomicTasks(root, signal) {
 
         // Best Streak dari seluruh tanggal yang pernah memiliki tugas selesai
         const activeDates = Object.keys(state.tasksByDate)
-            .filter(d => hasDoneOnDate(d))
+            .filter(d => d <= today && hasDoneOnDate(d))
             .sort();
 
         let bestStreak = 0;
@@ -525,7 +543,7 @@ async function mountAtomicTasks(root, signal) {
         }
 
         container.innerHTML = filtered.map(task => {
-            const cat = getCategoryById(task.categoryId);
+            const cat = task.category ?? getCategoryById(task.categoryId);
             const prioClass = task.priority === 'Tinggi'
                 ? 'badge-priority-tinggi'
                 : (task.priority === 'Rendah' ? 'badge-priority-rendah' : 'badge-priority-sedang');
@@ -533,7 +551,7 @@ async function mountAtomicTasks(root, signal) {
             return `
                 <article class="task-item ${task.completed ? 'completed' : ''}" data-id="${escapeHTML(task.id)}">
                     <div class="task-left">
-                        <button type="button" class="task-check-btn ${task.completed ? 'checked' : ''}" data-action="toggle" aria-label="Tandai selesai" aria-pressed="${task.completed}">
+                        <button type="button" class="task-check-btn ${task.completed ? 'checked' : ''}" data-action="toggle" aria-label="Tandai selesai" aria-pressed="${Boolean(task.completed)}">
                             ${task.completed ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>' : ''}
                         </button>
                         <div class="task-content">
@@ -571,6 +589,11 @@ async function mountAtomicTasks(root, signal) {
         const date = state.selectedDate;
         const value = reflectionDrafts().get(date) ?? state.reflectionsByDate[date] ?? '';
         if (textarea.value !== value) textarea.value = value;
+        const previousDate = parseISO(date);
+        previousDate.setUTCDate(previousDate.getUTCDate() - 1);
+        const previous = state.reflectionsByDate[previousDate.toISOString().slice(0, 10)];
+        find('previous-reflection-text').textContent = previous ?? '';
+        find('previous-reflection').hidden = demoMode || !previous;
     }
 
     function renderHistory() {
@@ -647,7 +670,8 @@ async function mountAtomicTasks(root, signal) {
        TOAST & MODAL HELPERS
        ========================================================================== */
     function showToast(message, options = {}) {
-        const container = find('toast-container');
+        const dialog = root.querySelector('dialog[open]');
+        const container = dialog?.querySelector('.modal-toast') ?? find('toast-container');
         const toast = document.createElement('div');
         toast.className = `toast ${options.isError ? 'error' : ''}`;
 
@@ -677,11 +701,11 @@ async function mountAtomicTasks(root, signal) {
         find('modal-confirm-title').textContent = title;
         find('modal-confirm-message').textContent = message;
         confirmCallback = onConfirm;
-        find('modal-confirm').classList.add('open');
+        find('modal-confirm').showModal();
     }
 
     function closeConfirmModal() {
-        find('modal-confirm').classList.remove('open');
+        find('modal-confirm').close();
         confirmCallback = null;
     }
 
@@ -839,7 +863,9 @@ async function mountAtomicTasks(root, signal) {
                 if (!saved) return;
                 renderAll();
                 if (completed) {
-                    showToast('+1 Suara Identitas! Terus jaga konsistensi 1%');
+                    showToast(state.selectedDate <= getTodayISO()
+                        ? '+1 Suara Identitas! Terus jaga konsistensi 1%'
+                        : 'Kegiatan ditandai selesai');
                 }
             } else if (action === 'edit') {
                 const task = list[idx];
@@ -851,16 +877,16 @@ async function mountAtomicTasks(root, signal) {
                 syncEditModalDateButtons(state.selectedDate);
                 const category = find('edit-task-category');
                 if (!demoMode && !state.categories.some(({ id }) => id === task.categoryId)) {
-                    category.add(new Option('Umum', task.categoryId));
+                    category.add(new Option(task.category?.name ?? 'Umum', task.categoryId));
                 }
                 category.value = task.categoryId;
                 find('edit-task-priority').value = task.priority;
                 find('edit-task-2min').checked = Boolean(task.isTwoMinute);
                 find('edit-task-stacking').value = task.stacking || '';
                 const details = find('task-details-link');
-                details.hidden = demoMode || !task.hasDetails;
+                details.hidden = demoMode;
                 details.href = `/tasks/details?date=${encodeURIComponent(state.selectedDate)}`;
-                find('modal-edit-task').classList.add('open');
+                find('modal-edit-task').showModal();
             } else if (action === 'delete') {
                 openConfirmModal(
                     'Hapus kegiatan?',
@@ -889,7 +915,7 @@ async function mountAtomicTasks(root, signal) {
             syncEditModalDateButtons(editDateInput.value);
         });
 
-        const closeEditModal = () => find('modal-edit-task').classList.remove('open');
+        const closeEditModal = () => find('modal-edit-task').close();
         listen(find('btn-close-edit-modal'), 'click', closeEditModal);
         listen(find('btn-cancel-edit-modal'), 'click', closeEditModal);
 
@@ -939,9 +965,9 @@ async function mountAtomicTasks(root, signal) {
         // 8. Modal Kelola Jenis
         const openCatModal = () => {
             renderCategoryModalList();
-            find('modal-categories').classList.add('open');
+            find('modal-categories').showModal();
         };
-        const closeCatModal = () => find('modal-categories').classList.remove('open');
+        const closeCatModal = () => find('modal-categories').close();
 
         listen(find('btn-open-categories'), 'click', openCatModal);
         listen(find('btn-close-cat-modal'), 'click', closeCatModal);
@@ -998,6 +1024,7 @@ async function mountAtomicTasks(root, signal) {
                 path: '/reflection', method: 'PUT', data: { date, reflection: val },
             }, () => { state.reflectionsByDate[date] = val; });
             if (!saved) return;
+            if (needsRefresh) state.reflectionsByDate[date] = val;
             if (reflectionDrafts().get(date) === draft) reflectionDrafts().delete(date);
             renderReflection();
             renderHistory();
@@ -1033,6 +1060,7 @@ async function mountAtomicTasks(root, signal) {
                 });
             });
             if (!saved) return;
+            if (needsRefresh) state.reflectionsByDate[date] = val;
             if (reflectionDrafts().get(date) === draft) reflectionDrafts().delete(date);
             renderAll();
             const savedDate = saved.date ?? tomorrowISO;
@@ -1093,9 +1121,10 @@ async function mountAtomicTasks(root, signal) {
             if (action) void action();
         });
 
-        root.querySelectorAll('.modal-backdrop').forEach(backdrop => {
-            listen(backdrop, 'click', (e) => {
-                if (e.target === backdrop) backdrop.classList.remove('open');
+        listen(find('modal-confirm'), 'close', () => { confirmCallback = null; });
+        root.querySelectorAll('.modal-dialog').forEach(dialog => {
+            listen(dialog, 'click', (e) => {
+                if (e.target === dialog) dialog.close();
             });
         });
     }

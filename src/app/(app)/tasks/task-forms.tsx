@@ -31,6 +31,11 @@ export function useTaskMutation(accountId: string) {
         },
         ...(body && { body: JSON.stringify(body) }),
       });
+      if (response.status === 401 || response.headers.has("x-task-session-changed")) {
+        document.body.hidden = true;
+        window.location.reload();
+        return false;
+      }
       const result = await response.json();
       if (!response.ok || !result.ok) {
         setError(result.error ?? "Perubahan gagal disimpan");

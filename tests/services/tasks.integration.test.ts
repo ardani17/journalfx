@@ -71,6 +71,10 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("PostgreSQL daily activity pla
 
     await saveTaskReflection(userId, taskReflectionSchema.parse({ date, reflection: " " }));
     expect((await getTaskDay(userId, "2028-03-01")).previousReflection).toBeNull();
+
+    await updateActivity(userId, added!.id, { section: "plan", plan: first.plan, date: "2028-03-01" });
+    await expect(createActivity(userId, first)).resolves.toEqual({ id: added!.id, created: false });
+    expect((await getTaskDay(userId, date)).activities.map(({ plan }) => plan)).toEqual([second.plan]);
   });
 
   it("converts a reflection once and moves its activity without losing realization or habit fields", async () => {

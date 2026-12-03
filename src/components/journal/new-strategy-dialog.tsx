@@ -37,6 +37,11 @@ export function NewStrategyDialog({ accountId, onClose, onCreated }: {
         },
         body: JSON.stringify({ name }),
       });
+      if (response.status === 401 || response.headers.has("x-task-session-changed")) {
+        document.body.hidden = true;
+        window.location.reload();
+        return;
+      }
       const body = await response.json();
       if (!response.ok || !body.ok) {
         setError(body.error ?? "Gagal menambah strategi");

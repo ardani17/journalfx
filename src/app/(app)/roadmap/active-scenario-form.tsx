@@ -14,7 +14,8 @@ interface ScenarioOption {
 
 const goalPrefix = "goal:";
 
-export function ActiveScenarioForm({ active, options, activeGoal, goalOptions }: {
+export function ActiveScenarioForm({ userId, active, options, activeGoal, goalOptions }: {
+  userId: string;
   active: ScenarioOption | null;
   options: ScenarioOption[];
   activeGoal: ScenarioOption | null;
@@ -38,7 +39,7 @@ export function ActiveScenarioForm({ active, options, activeGoal, goalOptions }:
         : { scenarioId: selection || null };
       const response = await fetch("/api/roadmap", {
         method: "PATCH",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", "x-roadmap-account": userId },
         body: JSON.stringify(choice),
       });
       const body = await response.json();

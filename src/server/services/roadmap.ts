@@ -13,6 +13,9 @@ type RoadmapProject = Pick<Awaited<ReturnType<typeof getDefaultProject>>, "initi
 type RoadmapReader = Pick<Prisma.TransactionClient, "compoundingScenario" | "roadmapGoalScenario" | "accountTransaction" | "roadmapMilestoneAchievement">;
 type RoadmapSelection = { scenarioId: string | null } | { goalScenarioId: string } | { goalPlan: GoalPlan };
 
+// ponytail: cap new saves without hiding existing plans; add removal and pagination if needed.
+const MAX_SAVED_GOALS = 100;
+
 function projectScenario(db: RoadmapReader, userId: string, projectId: string, id: string | null) {
   return id ? db.compoundingScenario.findFirst({ where: { id, userId, projectId } }) : null;
 }
@@ -126,6 +129,9 @@ export async function setActiveRoadmapPlan(userId: string, selection: RoadmapSel
         where: { projectId, plan: { equals: plan } },
         select: { id: true },
       });
+      if (!existing && await tx.roadmapGoalScenario.count({ where: { projectId } }) >= MAX_SAVED_GOALS) {
+        throw new ApiError(409, "Batas 100 skenario Roadmap tersimpan telah tercapai.");
+      }
       const saved = existing ?? await tx.roadmapGoalScenario.create({
         data: { projectId, plan, firstAppliedAt: new Date() },
         select: { id: true },

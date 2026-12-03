@@ -178,6 +178,10 @@
 
         <!-- KOLOM KANAN: REFLEKSI 1% & RIWAYAT RENCANA -->
         <aside class="right-column">
+            <section id="previous-reflection" class="card" aria-labelledby="previous-reflection-title" hidden>
+                <h2 id="previous-reflection-title" class="section-title">Langkah dari hari sebelumnya</h2>
+                <p id="previous-reflection-text" class="reflection-desc" style="white-space:pre-wrap;overflow-wrap:anywhere;"></p>
+            </section>
             <!-- Refleksi 1% Lebih Produktif Setiap Hari -->
             <section class="card" aria-label="Refleksi 1% Lebih Produktif">
                 <h2 class="section-title">1% lebih produktif setiap hari</h2>
@@ -208,7 +212,7 @@
 </div>
 
 <!-- MODAL 1: KELOLA JENIS (KATEGORI) -->
-<div id="modal-categories" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-cat-title">
+<dialog id="modal-categories" class="modal-dialog" aria-labelledby="modal-cat-title">
     <div class="modal-box">
         <div class="modal-header">
             <h3 id="modal-cat-title" class="modal-title">Kelola jenis kegiatan</h3>
@@ -228,11 +232,12 @@
             </div>
         </form>
         <div id="category-manage-list" class="category-list"></div>
+        <div class="modal-toast" aria-live="polite"></div>
     </div>
-</div>
+</dialog>
 
 <!-- MODAL 2: EDIT KEGIATAN (TERMASUK PINDAH TANGGAL) -->
-<div id="modal-edit-task" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-edit-title">
+<dialog id="modal-edit-task" class="modal-dialog" aria-labelledby="modal-edit-title">
     <div class="modal-box">
         <div class="modal-header">
             <h3 id="modal-edit-title" class="modal-title">Edit kegiatan</h3>
@@ -289,11 +294,12 @@
                 <button type="submit" class="btn-mint">Simpan perubahan</button>
             </div>
         </form>
+        <div class="modal-toast" aria-live="polite"></div>
     </div>
-</div>
+</dialog>
 
 <!-- MODAL 3: KONFIRMASI -->
-<div id="modal-confirm" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-confirm-title">
+<dialog id="modal-confirm" class="modal-dialog" aria-labelledby="modal-confirm-title">
     <div class="modal-box" style="max-width: 400px;">
         <div class="modal-header">
             <h3 id="modal-confirm-title" class="modal-title">Konfirmasi</h3>
@@ -304,8 +310,9 @@
             <button type="button" id="btn-cancel-confirm" class="btn-outline">Batal</button>
             <button type="button" id="btn-accept-confirm" class="btn-mint" style="background-color:var(--danger);color:#1F0505;box-shadow:none;">Ya, Lanjutkan</button>
         </div>
+        <div class="modal-toast" aria-live="polite"></div>
     </div>
-</div>
+</dialog>
 
 <!-- TOAST CONTAINER -->
 <div id="toast-container" class="toast-container" aria-live="polite"></div>

@@ -299,7 +299,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("Telegram linking and outbound
         const row = await prisma.dailyPlan.create({
           data: {
             userId, date: new Date(localDateKey(now, timezone)),
-            activities: { create: { requestId: randomUUID(), plan, kind: "GENERAL", actualNotes: "Catatan tetap ada" } },
+            activities: { create: { requestScope: `telegram-test:${userId}`, requestId: randomUUID(), plan, kind: "GENERAL", actualNotes: "Catatan tetap ada" } },
           }, include: { activities: true },
         });
         return row.activities[0]!;

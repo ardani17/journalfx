@@ -28,7 +28,7 @@ export default async function SimulatorPage({ searchParams }: {
   const initial = active?.input ?? defaultGoalInput(project.initialCapital.toString(), project.targetAmount.toString());
   return (
     <PageShell>
-      <GoalPanel initial={initial} initialSeed={active?.seed ?? randomInt(2 ** 32)} userId={user.id} quote={quote} title={title} />
+      <GoalPanel key={user.id} initial={initial} initialSeed={active?.seed ?? randomInt(2 ** 32)} userId={user.id} quote={quote} title={title} />
     </PageShell>
   );
 }

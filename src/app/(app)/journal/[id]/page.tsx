@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { requireUser } from "@/server/auth";
 import { getTrade } from "@/server/services/trades";
+import { displayAttachmentName } from "@/server/services/attachments";
 import { ApiError } from "@/lib/api";
 import { PageHeader, PageShell } from "@/components/ui/page-header";
 import { Badge } from "@/components/ui/badge";
@@ -98,7 +99,7 @@ function serializeTrade(t: SavedTrade, timezone: string): TradeDTO {
     attachments: t.attachments.map((a) => ({
       id: a.id,
       kind: a.kind,
-      fileName: a.fileName,
+      fileName: displayAttachmentName(a.fileName, a.storagePath),
       createdAt: a.createdAt.toISOString(),
       pendingDeletion: a.deleteRequestedAt !== null,
     })),

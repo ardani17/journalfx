@@ -92,16 +92,23 @@ export async function runMonteCarlo(
   userId: string,
   opts?: { riskPctPerTrade?: number; tradesPerPath?: number; paths?: number; seed?: number },
 ) {
+  const now = new Date();
   const [trades, balances, settings] = await Promise.all([
     prisma.trade.findMany({
-      where: { userId, status: "CLOSED", OR: [{ actualR: { not: null } }, { initialRisk: { gt: 0 }, realizedPnl: { not: null } }] },
+      where: {
+        userId, status: "CLOSED", entryAt: { lte: now },
+        AND: [
+          { OR: [{ exitAt: { lte: now } }, { exitAt: null }] },
+          { OR: [{ actualR: { not: null } }, { initialRisk: { gt: 0 }, realizedPnl: { not: null } }] },
+        ],
+      },
       select: { actualR: true, initialRisk: true, realizedPnl: true, account: { select: { currency: true } } },
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      orderBy: [{ exitAt: { sort: "desc", nulls: "last" } }, { entryAt: "desc" }, { id: "desc" }],
       take: MAX_MONTE_CARLO_HISTORY,
     }),
     prisma.accountTransaction.groupBy({
       by: ["currency"],
-      where: { userId },
+      where: { userId, occurredAt: { lte: now } },
       _sum: { amount: true },
     }),
     prisma.riskSettings.findUnique({ where: { userId } }),

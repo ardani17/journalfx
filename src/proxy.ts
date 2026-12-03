@@ -39,7 +39,9 @@ export async function proxy(req: NextRequest) {
   if (pathname === "/api/tasks" || pathname.startsWith("/api/tasks/") || pathname === "/api/strategies") {
     const taskAccount = req.headers.get("x-task-account");
     if (taskAccount !== null && taskAccount !== session.sub) {
-      return NextResponse.json({ ok: false, error: "Akun telah berubah. Muat ulang halaman jadwal." }, { status: 409 });
+      return NextResponse.json({ ok: false, error: "Akun telah berubah. Muat ulang halaman jadwal." }, {
+        status: 409, headers: { "x-task-session-changed": "1" },
+      });
     }
   }
 

@@ -58,6 +58,13 @@ test("uses Atomic Habits with account data and isolates both example controls", 
     await page.getByRole("button", { name: "Simpan ke Jadwal" }).click();
     const activity = page.locator(".task-item").filter({ hasText: title });
     await expect(activity).toContainText("Minum kopi");
+    const edit = activity.getByRole("button", { name: "Edit kegiatan" });
+    await edit.click();
+    const dialog = page.getByRole("dialog", { name: "Edit kegiatan" });
+    await expect(dialog.getByRole("link", { name: "Detail kegiatan" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(edit).toBeFocused();
     await page.getByRole("tab", { name: /2 Menit/ }).click();
     await expect(activity).toBeVisible();
     await page.getByLabel("Langkah perbaikan").fill("Siapkan buku sebelum tidur.");
@@ -106,6 +113,21 @@ test("uses Atomic Habits with account data and isolates both example controls", 
     await page.getByRole("button", { name: "Ya, Lanjutkan" }).click();
     await expect(page.locator(".task-list")).toContainText("Baca 2 halaman buku Atomic Habits");
     await page.screenshot({ path: testInfo.outputPath("atomic-habits-mobile.png"), fullPage: true });
+
+    await page.getByRole("button", { name: "Kembali ke jadwal akun" }).click();
+    await expect(activity).toBeVisible();
+    const otherTab = await page.context().newPage();
+    await otherTab.goto("/dashboard");
+    // ponytail: the production logout route requires HTTPS; mock cookie expiry on loopback HTTP.
+    await otherTab.route("**/api/auth/logout", async (route) => {
+      await page.context().clearCookies({ name: SESSION_COOKIE });
+      await route.fulfill({ json: { ok: true } });
+    });
+    await otherTab.getByRole("button", { name: "Menu akun" }).click();
+    await otherTab.getByRole("menuitem", { name: "Keluar" }).click();
+    await expect(otherTab).toHaveURL(/\/login$/);
+    await expect(page).toHaveURL(/\/login$/);
+    await expect(activity).toHaveCount(0);
   } finally {
     await prisma.user.delete({ where: { id: user.id } });
   }

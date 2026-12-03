@@ -12,7 +12,11 @@ export async function request(path, method = "GET", body, keepalive = false, acc
         body: body === undefined ? undefined : JSON.stringify(body),
     });
     const result = await response.json();
-    if (!response.ok || !result.ok) throw new Error(result.error || "Jadwal belum bisa disimpan.");
+    if (!response.ok || !result.ok) {
+        throw Object.assign(new Error(result.error || "Jadwal belum bisa disimpan."), {
+            sessionChanged: response.status === 401 || response.headers.has("x-task-session-changed"),
+        });
+    }
     return result.data;
 }
 
@@ -33,6 +37,7 @@ export function taskFields(task, date) {
 
 export function createIdentityWriter(save, onError) {
     let draft;
+    let revision = 0;
     let timer;
     let writing = Promise.resolve();
 
@@ -40,15 +45,20 @@ export function createIdentityWriter(save, onError) {
         clearTimeout(timer);
         if (draft === undefined) return writing;
         const identity = draft;
+        const version = revision;
         draft = undefined;
         writing = writing
             .then(() => save(identity))
-            .catch(error => onError(error, identity));
+            .catch(error => {
+                if (revision === version) draft = identity;
+                onError(error, identity);
+            });
         return writing;
     }
 
     return {
         write(identity) {
+            revision++;
             draft = identity;
             clearTimeout(timer);
             timer = setTimeout(flush, 350);

@@ -1037,25 +1037,26 @@
 /* ==========================================================================
    MODAL DIALOGS (KELOLA JENIS, EDIT TUGAS, KONFIRMASI)
    ========================================================================== */
-.atomic-tasks .modal-backdrop {
+.atomic-tasks .modal-dialog {
     position: fixed;
     inset: 0;
+    margin: auto;
+    width: min(480px, calc(100% - 32px));
+    max-height: calc(100% - 32px);
+    overflow: auto;
+    color: inherit;
+}
+
+.atomic-tasks .modal-dialog::backdrop {
     background-color: rgba(5, 8, 15, 0.78);
     backdrop-filter: blur(4px);
-    display: none;
-    align-items: center;
-    justify-content: center;
-    padding: 16px;
-    z-index: 100;
 }
 
-.atomic-tasks .modal-backdrop.open {
-    display: flex;
+.atomic-tasks #modal-confirm {
+    max-width: 400px;
 }
 
-.atomic-tasks .modal-box {
-    width: 100%;
-    max-width: 480px;
+.atomic-tasks .modal-dialog .modal-box {
     background-color: var(--bg-card);
     border: 1px solid var(--border-color);
     border-radius: var(--radius-lg);

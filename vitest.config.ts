@@ -1,5 +1,8 @@
 import { defineConfig } from "vitest/config";
 import { fileURLToPath } from "node:url";
+import { requireLocalTestDatabase } from "./prisma/postgres-config";
+
+if (process.env.RUN_DB_TESTS === "1") requireLocalTestDatabase(process.env.DATABASE_URL);
 
 export default defineConfig({
   resolve: {

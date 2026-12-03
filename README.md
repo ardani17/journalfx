@@ -116,7 +116,7 @@ npm run test
 npm run build
 ```
 
-Set `RUN_DB_TESTS=1` dan arahkan `DATABASE_URL` ke database PostgreSQL pengujian yang telah dimigrasikan untuk menyertakan tes integrasi database.
+Untuk menyertakan tes integrasi, set `RUN_DB_TESTS=1` dan ekspor `DATABASE_URL` ke database PostgreSQL loopback yang sudah dimigrasikan dan namanya berakhiran `_test`. Jangan gunakan kredensial produksi.
 
 Untuk Playwright, gunakan database loopback terpisah bernama `horizon_journal_google_test`. Setelah build tersedia, contoh berikut menjalankan suite dengan PostgreSQL dari Compose lokal. Jalankan `createdb` saat membuat database uji untuk pertama kali.
 

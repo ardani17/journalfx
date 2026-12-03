@@ -45,12 +45,18 @@ export function projectedGoalMilestones(
   initialCapital: number,
   { rows }: Pick<GoalResult, "rows">,
 ) {
-  return amounts.map((amount) => {
-    const trade = D(initialCapital).gte(amount)
-      ? 0
-      : rows.find((row) => D(row.balanceExact).gte(amount))?.trade ?? null;
-    return { amount, trade };
-  });
+  const ordered = amounts.map((amount) => ({ amount, trade: null as number | null }));
+  const sorted = ordered.toSorted((left, right) => left.amount.cmp(right.amount));
+  let index = 0;
+  function record(balance: Decimal, trade: number) {
+    while (index < sorted.length && balance.gte(sorted[index]!.amount)) sorted[index++]!.trade = trade;
+  }
+  record(D(initialCapital), 0);
+  for (const row of rows) {
+    if (index === sorted.length) break;
+    record(D(row.balanceExact), row.trade);
+  }
+  return ordered;
 }
 
 export function ledgerMilestones(

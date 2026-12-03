@@ -45,7 +45,8 @@ export default async function RoadmapPage() {
       />
 
       <ActiveScenarioForm
-        key={activeGoal ? `goal:${activeGoal.id}` : roadmap.scenario?.id ?? "default"}
+        userId={user.id}
+        key={`${user.id}:${activeGoal ? `goal:${activeGoal.id}` : roadmap.scenario?.id ?? "default"}`}
         active={roadmap.scenario}
         options={roadmap.options}
         activeGoal={activeGoal}

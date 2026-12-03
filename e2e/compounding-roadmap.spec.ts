@@ -282,12 +282,15 @@ for (const viewport of [
         const first = (await readActive())!;
         expect(first.plan).toEqual(goalPlan);
         expect(first.firstAppliedAt).toBeInstanceOf(Date);
-        expect((await page.request.patch("/api/roadmap", { data: { goalPlan: { input, seed: -1 } } })).status()).toBe(400);
-        expect((await page.request.patch("/api/roadmap", { data: { scenarioId: "x".repeat(4096) } })).status()).toBe(413);
+        expect((await page.request.patch("/api/roadmap", { headers: { "x-roadmap-account": owner.id }, data: { goalPlan: { input, seed: -1 } } })).status()).toBe(400);
+        expect((await page.request.patch("/api/roadmap", { headers: { "x-roadmap-account": owner.id }, data: { scenarioId: "x".repeat(4096) } })).status()).toBe(413);
+        expect((await page.request.patch("/api/roadmap", {
+          headers: { "x-roadmap-account": other.id }, data: { scenarioId: null },
+        })).status()).toBe(409);
         expect((await readProject()).activeGoalScenarioId).toBe(first.id);
         for (const { projectId } of [elsewhere, foreign]) {
           const privateGoal = await prisma.roadmapGoalScenario.create({ data: { projectId, plan: goalPlan } });
-          const denied = await page.request.patch("/api/roadmap", { data: { goalScenarioId: privateGoal.id } });
+          const denied = await page.request.patch("/api/roadmap", { headers: { "x-roadmap-account": owner.id }, data: { goalScenarioId: privateGoal.id } });
           expect(denied.status()).toBe(404);
         }
 
@@ -354,7 +357,7 @@ for (const viewport of [
         await expect(projectedChance).toBeVisible();
         await expect(last).toContainText(mainEstimate);
 
-        const reapplied = await page.request.patch("/api/roadmap", { data: { goalPlan } });
+        const reapplied = await page.request.patch("/api/roadmap", { headers: { "x-roadmap-account": owner.id }, data: { goalPlan } });
         expect(reapplied.ok()).toBe(true);
         expect((await reapplied.json()).data.activeGoalScenarioId).toBe(first.id);
         expect(await readActive()).toEqual(first);
@@ -363,6 +366,17 @@ for (const viewport of [
           where: { projectId_amount: { projectId: project.id, amount: input.target } },
         });
         expect(hit.amount.toString()).toBe("550.255");
+
+        await prisma.roadmapGoalScenario.createMany({ data: Array.from({ length: 98 }, (_, i) => ({
+          projectId: project.id, plan: { input, seed: (seed + i + 1) >>> 0 },
+        })) });
+        const headers = { "x-roadmap-account": owner.id };
+        const capped = await page.request.patch("/api/roadmap", {
+          headers, data: { goalPlan: { input: { ...input, target: 999 }, seed } },
+        });
+        expect(capped.status()).toBe(409);
+        expect((await page.request.patch("/api/roadmap", { headers, data: { goalPlan } })).ok()).toBe(true);
+        expect((await readProject()).activeGoalScenarioId).toBe(first.id);
       } finally {
         await prisma.user.deleteMany({ where: { id: { in: [owner.id, other.id] } } });
       }
@@ -399,7 +413,7 @@ for (const viewport of [
 
         expect((await page.request.post(`/api/scenarios/${foreign.id}/run`)).status()).toBe(404);
         for (const id of [foreign.id, elsewhere.id]) {
-          expect((await page.request.patch("/api/roadmap", { data: { scenarioId: id } })).status()).toBe(404);
+          expect((await page.request.patch("/api/roadmap", { headers: { "x-roadmap-account": owner.id }, data: { scenarioId: id } })).status()).toBe(404);
         }
 
         await page.goto("/roadmap");

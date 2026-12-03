@@ -10,11 +10,12 @@ export async function getAtomicTasks(user: CurrentUser, requestedDate?: string) 
   const today = startOfUTCDay(calendarDate(new Date(), user.timezone));
   const yesterday = addUTCDays(today, -1);
   const selectedDate = requestedDate ?? dateKey(today);
-  const monthStart = new Date(selectedDate);
+  const selectedDay = new Date(selectedDate);
+  const monthStart = new Date(selectedDay);
   monthStart.setUTCDate(1);
   const nextMonth = new Date(monthStart);
   nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1);
-  const [account, categories, days, completedDays, plannedYesterday] = await Promise.all([
+  const [account, categories, days, completedDays, plannedYesterday, previousDay] = await Promise.all([
     prisma.user.findUniqueOrThrow({ where: { id: user.id }, select: { taskIdentity: true } }),
     listActivityTypes(user.id),
     prisma.dailyPlan.findMany({
@@ -27,9 +28,7 @@ export async function getAtomicTasks(user: CurrentUser, requestedDate?: string) 
           select: {
             id: true,
             plan: true,
-            typeId: true,
-            kind: true,
-            actualNotes: true,
+            type: { select: { id: true, name: true, color: true } },
             priority: true,
             isTwoMinute: true,
             habitStacking: true,
@@ -41,11 +40,15 @@ export async function getAtomicTasks(user: CurrentUser, requestedDate?: string) 
       },
     }),
     prisma.dailyPlan.findMany({
-      where: { userId: user.id, activities: { some: { status: "COMPLETED" } } },
+      where: { userId: user.id, date: { lte: today }, activities: { some: { status: "COMPLETED" } } },
       orderBy: { date: "asc" },
       select: { date: true, _count: { select: { activities: { where: { status: "COMPLETED" } } } } },
     }),
     prisma.dailyActivity.count({ where: { dailyPlan: { userId: user.id, date: yesterday } } }),
+    selectedDate === "0001-01-01" || selectedDay.getUTCDate() !== 1 ? null : prisma.dailyPlan.findUnique({
+      where: { userId_date: { userId: user.id, date: addUTCDays(monthStart, -1) } },
+      select: { date: true, reflection: true },
+    }),
   ]);
   const completedDates = new Set(completedDays.map(({ date }) => dateKey(date)));
   const doneToday = completedDates.has(dateKey(today));
@@ -75,15 +78,16 @@ export async function getAtomicTasks(user: CurrentUser, requestedDate?: string) 
       return [dateKey(date), activities.map((activity) => ({
         id: activity.id,
         title: activity.plan,
-        categoryId: activity.typeId ?? "",
-        hasDetails: activity.kind === "TRADING" || activity.status === "NOT_COMPLETED" || Boolean(activity.actualNotes),
+        categoryId: activity.type?.id ?? "",
+        category: activity.type,
         priority: priorities[activity.priority],
         isTwoMinute: activity.isTwoMinute,
         stacking: activity.habitStacking ?? "",
         completed: activity.status === "COMPLETED",
       }))];
     })),
-    reflectionsByDate: Object.fromEntries(days.filter(({ reflection }) => reflection).map(({ date, reflection }) => [dateKey(date), reflection])),
+    reflectionsByDate: Object.fromEntries([...days, ...(previousDay ? [previousDay] : [])]
+      .filter(({ reflection }) => reflection).map(({ date, reflection }) => [dateKey(date), reflection])),
     stats: {
       totalCompletedAllTime,
       currentStreak,

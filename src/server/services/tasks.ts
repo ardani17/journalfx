@@ -138,16 +138,22 @@ export async function createActivity(userId: string, input: CreateActivity) {
   return prisma.$transaction(async (tx) => {
     const day = await findOrCreateDay(tx, userId, new Date(input.date));
     const key = { dailyPlanId: day.id, requestId: input.requestId };
-    const where = { dailyPlanId_requestId: key };
-    const existing = await tx.dailyActivity.findUnique({ where, select: { id: true } });
+    const requestScope = activityRequestScope(day.id);
+    const select = { id: true };
+    const original = { requestScope_requestId: { requestScope, requestId: input.requestId } };
+    const legacy = { dailyPlanId_requestId: key };
+    const existing = await tx.dailyActivity.findUnique({ where: original, select })
+      ?? await tx.dailyActivity.findUnique({ where: { requestScope_requestId: { requestScope: day.id, requestId: input.requestId } }, select })
+      ?? await tx.dailyActivity.findUnique({ where: legacy, select });
     if (existing) return { id: existing.id, created: false };
 
     const fields = await validatePlanFields(tx, userId, input);
     const { count } = await tx.dailyActivity.createMany({
-      data: { ...key, requestScope: activityRequestScope(day.id), ...fields },
+      data: { ...key, requestScope, ...fields },
       skipDuplicates: true,
     });
-    const { id } = await tx.dailyActivity.findUniqueOrThrow({ where, select: { id: true } });
+    const { id } = await tx.dailyActivity.findUnique({ where: original, select })
+      ?? await tx.dailyActivity.findUniqueOrThrow({ where: legacy, select });
     return { id, created: count === 1 };
   });
 }
@@ -210,7 +216,7 @@ export async function updateActivity(userId: string, id: string, input: UpdateAc
     if (input.section === "plan") {
       const current = await tx.dailyActivity.findUnique({
         where: owner,
-        select: { typeId: true, kind: true, dailyPlanId: true, strategyId: true, requestScope: true },
+        select: { typeId: true, kind: true, dailyPlanId: true, strategyId: true },
       });
       if (!current) throw new ApiError(404, "Kegiatan tidak ditemukan");
       data = await validatePlanFields(tx, userId, input, current);
@@ -218,9 +224,6 @@ export async function updateActivity(userId: string, id: string, input: UpdateAc
         const target = await findOrCreateDay(tx, userId, new Date(input.date));
         if (target.id !== current.dailyPlanId) {
           data.dailyPlanId = target.id;
-          if (current.requestScope.startsWith(activityRequestPrefix)) {
-            data.requestScope = activityRequestScope(target.id);
-          }
           data.movedAt = new Date();
         }
       }

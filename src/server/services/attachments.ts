@@ -20,6 +20,7 @@ const ALLOWED = new Map<string, string>([
   ["image/webp", "webp"],
 ]);
 const MAX_BYTES = 5 * 1024 * 1024;
+const MAX_FILENAME_BYTES = 255;
 const ACCOUNT_STORAGE_BYTES = 256 * 1024 * 1024;
 const TOTAL_STORAGE_BYTES = 2 * 1024 * 1024 * 1024;
 const ACCOUNT_ATTACHMENT_LIMIT = 2000;
@@ -70,6 +71,7 @@ export async function uploadAttachment(
   if (!ext) throw new ApiError(400, "Hanya PNG, JPEG, atau WebP yang diizinkan");
   if (file.size === 0) throw new ApiError(400, "File lampiran kosong");
   if (file.size > MAX_BYTES) throw new ApiError(400, "Ukuran file maksimal 5 MB");
+  if (Buffer.byteLength(file.name) > MAX_FILENAME_BYTES) throw new ApiError(400, "Nama file maksimal 255 byte");
 
   const buf = Buffer.from(await file.arrayBuffer());
   const id = randomUUID();
@@ -120,6 +122,10 @@ export async function uploadAttachment(
   return row;
 }
 
+export function displayAttachmentName(fileName: string, storagePath: string) {
+  return Buffer.byteLength(fileName) <= MAX_FILENAME_BYTES ? fileName : path.basename(storagePath);
+}
+
 export async function readAttachment(
   userId: string,
   attachmentId: string,
@@ -131,7 +137,8 @@ export async function readAttachment(
   if (!row) throw new ApiError(404, "Lampiran tidak ditemukan");
   const absPath = path.join(uploadRoot(), row.storagePath);
   const highWaterMark = 64 * 1024;
-  const { mimeType, fileName } = row;
+  const { mimeType } = row;
+  const fileName = displayAttachmentName(row.fileName, row.storagePath);
   try {
     if (metadataOnly) {
       if (!(await stat(absPath)).isFile()) throw new ApiError(404, "Lampiran tidak ditemukan");
