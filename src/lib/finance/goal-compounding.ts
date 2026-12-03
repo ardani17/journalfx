@@ -78,6 +78,10 @@ export const goalCalendar = {
   CRYPTO: { week: 7, month: 30.44 },
 } as const;
 
+export function goalTradingDays(trades: number, tradesPerDay: number) {
+  return Math.ceil(trades / tradesPerDay - 1e-9);
+}
+
 export interface GoalTrade {
   trade: number;
   day: number;
@@ -153,7 +157,7 @@ function runPath(input: GoalInput, seed: number, sample?: GoalTrade[]) {
 
     balances[trade] = balance;
     if (sample) sample.push({
-      trade, day: Math.ceil(trade / dayTrades - 1e-9), month: Math.ceil(trade / monthTrades - 1e-9),
+      trade, day: goalTradingDays(trade, dayTrades), month: Math.ceil(trade / monthTrades - 1e-9),
       win, risk, throttled, fee, net, withdrawal, withdrawn, balance, drawdown,
     });
     if (balance >= input.target) status = "target";

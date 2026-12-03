@@ -26,13 +26,14 @@ export function GoalResults({ result, input, currency, factor }: {
   result: GoalResult; input: GoalInput; currency: GoalCurrency; factor: number;
 }) {
   const money = (value: number) => currency === "IDR" ? fmtIDR(value * factor) : fmtUSD(value);
+  const target = currency === "USD" ? fmtUSD(input.target, { exact: true }) : money(input.target);
   const shortMoney = (value: number) => (currency === "IDR" ? "Rp " : "$") + compact.format(value * factor);
   const pct = (value: number, decimals = 1) => `${fmtNum(value, decimals)}%`;
   const { main, reachedCount, ruinedCount, timePercentiles, chart } = result;
   const duration = (trades: number) => formatGoalDuration(trades, input);
   const tradeLabel = (trades: number) => `${fmtNum(trades, 0)} trade`;
   const status = {
-    target: { icon: Trophy, tone: tones.green, title: main.trade === 0 ? `Target ${money(input.target)} sudah tercapai sejak awal` : `Target ${money(input.target)} tercapai pada trade #${fmtNum(main.trade, 0)}` },
+    target: { icon: Trophy, tone: tones.green, title: main.trade === 0 ? `Target ${target} sudah tercapai sejak awal` : `Target ${target} tercapai pada trade #${fmtNum(main.trade, 0)}` },
     limit: { icon: Hourglass, tone: tones.amber, title: `Target belum tercapai dalam ${tradeLabel(input.maxTrades)}` },
     ruin: { icon: TriangleAlert, tone: tones.red, title: `Saldo turun ke ${pct(goalRuinFloor * 100, 0)} modal awal atau lebih rendah` },
   }[main.status];

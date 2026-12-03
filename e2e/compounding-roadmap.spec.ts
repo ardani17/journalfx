@@ -283,6 +283,7 @@ for (const viewport of [
         expect(first.plan).toEqual(goalPlan);
         expect(first.firstAppliedAt).toBeInstanceOf(Date);
         expect((await page.request.patch("/api/roadmap", { data: { goalPlan: { input, seed: -1 } } })).status()).toBe(400);
+        expect((await page.request.patch("/api/roadmap", { data: { scenarioId: "x".repeat(4096) } })).status()).toBe(413);
         expect((await readProject()).activeGoalScenarioId).toBe(first.id);
         for (const { projectId } of [elsewhere, foreign]) {
           const privateGoal = await prisma.roadmapGoalScenario.create({ data: { projectId, plan: goalPlan } });
@@ -293,7 +294,8 @@ for (const viewport of [
         const select = page.getByLabel("Skenario Compounding");
         const choose = page.getByRole("button", { name: "Terapkan", exact: true });
         const simulator = page.getByRole("link", { name: "Buka Simulasi Compounding", exact: true });
-        const label = `Target ${fmtUSD(input.target)} · ${fmtDateTimeID(first.firstAppliedAt!, owner.timezone)}`;
+        const targetLabel = fmtUSD(input.target, { exact: true });
+        const label = `Target ${targetLabel} · ${fmtDateTimeID(first.firstAppliedAt!, owner.timezone)}`;
         const activeLabel = page.getByText(label, { exact: true }).filter({ visible: true });
         const result = simulateGoalCompounding(input, seed);
         const chance = `${fmtNum(100 * result.reachedCount / goalPathCount, 1)}%`;
@@ -311,7 +313,8 @@ for (const viewport of [
         await expect(select).toHaveValue(`goal:${first.id}`);
         await expect(last).toContainText(mainEstimate);
         await expect(last).toContainText("2 Jan 2025");
-        await expect(page.getByText(`$350,00 / ${fmtUSD(input.target)}`, { exact: true })).toBeVisible();
+        await expect(page.getByText(`$350,00 / ${targetLabel}`, { exact: true })).toBeVisible();
+        await expect(details.getByText("Rasio risiko terhadap imbal hasil", { exact: true })).toBeVisible();
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
 
         await simulator.click();
@@ -341,7 +344,7 @@ for (const viewport of [
         await select.selectOption(saved.id);
         await choose.click();
         await expect(page.getByText(saved.name, { exact: true }).filter({ visible: true })).toBeVisible();
-        await expect(page.getByRole("table", { name: "Riwayat Pencapaian" }).getByRole("row", { name: /550,26/ })).toContainText("2 Jan 2025");
+        await expect(page.getByRole("table", { name: "Riwayat Pencapaian" }).getByRole("row", { name: /550,255/ })).toContainText("2 Jan 2025");
         const updated = await readProject();
         expect(updated.activeScenarioId).toBe(saved.id);
         expect(updated.activeGoalScenarioId).toBeNull();

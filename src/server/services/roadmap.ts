@@ -1,7 +1,7 @@
 import type { CompoundingScenario, Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api";
-import { goalPlanSchema, simulateGoalCompounding, type GoalPlan } from "@/lib/finance/goal-compounding";
-import { ledgerMilestones, projectedGoalMilestones, projectedMilestones, roadmapAmounts } from "@/lib/finance/roadmap";
+import { goalPlanSchema, type GoalPlan } from "@/lib/finance/goal-compounding";
+import { ledgerMilestones, projectedMilestones, roadmapAmounts } from "@/lib/finance/roadmap";
 import { D, tradingAmountToUsd, type Decimal } from "@/lib/money";
 import { audit } from "@/server/audit";
 import { prisma } from "@/server/db";
@@ -51,18 +51,9 @@ function roadmapPlan(project: RoadmapProject, scenario: CompoundingScenario | nu
 
 function roadmapProjection(plan: ReturnType<typeof roadmapPlan>) {
   if (plan.kind === "goal") {
-    const { input, seed } = plan.goal;
-    const result = simulateGoalCompounding(input, seed);
     return {
-      projection: {
-        kind: plan.kind,
-        input,
-        reachedCount: result.reachedCount,
-        ruinedCount: result.ruinedCount,
-        medianTrades: result.timePercentiles?.[1] ?? null,
-      },
-      estimates: projectedGoalMilestones(plan.milestones, input.capital, result)
-        .map(({ amount, trade }) => ({ amount, step: trade })),
+      projection: { kind: plan.kind, goal: plan.goal },
+      estimates: plan.milestones.map((amount) => ({ amount, step: null })),
     };
   }
 

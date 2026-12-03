@@ -1,10 +1,23 @@
 import { describe, expect, it } from "vitest";
 import { describeProjection, simulate } from "@/lib/finance/compounding";
 import { goalPresets, simulateGoalCompounding } from "@/lib/finance/goal-compounding";
+import { formatGoalDuration } from "@/lib/finance/goal-duration";
 import { labelGoalScenarios, ledgerMilestones, projectedGoalMilestones, projectedMilestones, roadmapAmounts } from "@/lib/finance/roadmap";
 import { D } from "@/lib/money";
 
 describe("roadmap", () => {
+  it("keeps fractional targets distinguishable from whole-cent milestones", () => {
+    const labels = labelGoalScenarios([
+      { id: "fractional", target: 500.001, firstAppliedAt: null },
+      { id: "whole", target: 500, firstAppliedAt: null },
+    ], "Asia/Jakarta");
+    expect(labels.map(({ name }) => name.split(" · ")[0])).toEqual(["Target $500,001", "Target $500,00"]);
+  });
+
+  it("agrees with the simulator for whole-day trade counts", () => {
+    expect(formatGoalDuration(21, { market: "CRYPTO", tradesPerDay: 0.7 })).toBe("30 hari trading");
+  });
+
   it("labels saved goals in the user's timezone and distinguishes identical labels", () => {
     const firstAppliedAt = new Date("2026-12-02T18:15:00Z");
     const target = 50_000;

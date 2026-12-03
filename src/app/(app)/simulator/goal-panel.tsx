@@ -1,20 +1,21 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, useTransition, type ReactNode } from "react";
 import { CalendarDays, ChevronDown, Dices, RotateCcw, Settings2, Shield, Target, TrendingUp, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/field";
 import { formatFxEstimate, type JisdorQuote } from "@/lib/finance/exchange";
 import {
-  goalFields, goalNumericKeys, goalPathCount, goalPresets, goalSchema, simulateGoalCompounding,
-  type GoalField, type GoalInput, type GoalOptions, type GoalResult,
+  goalFields, goalNumericKeys, goalPathCount, goalPresets, goalSchema,
+  type GoalField, type GoalInput, type GoalOptions,
 } from "@/lib/finance/goal-compounding";
 import { monteCarloEquityStorageKey, parseMonteCarloEquity } from "@/lib/finance/trading-capital";
 import { D, fmtNum } from "@/lib/money";
 import { normalizeNumericInput } from "@/lib/number-input";
 import { GoalResults, goalCard, type GoalCurrency } from "./goal-results";
 import { formatTarget, parseSimulationNumber } from "./simulator-input";
+import { useGoalSimulation } from "./use-goal-simulation";
 
 const amountFields = ["capital", "target", "withdrawalAmount", "withdrawalFloor", "feeAmount"] as const;
 const amountKeys = new Set<GoalField>(amountFields);
@@ -39,7 +40,6 @@ const fieldHelp: Record<GoalField, string> = {
 };
 
 type GoalForm = Record<GoalField, string>;
-type Completed = { key: string; input: GoalInput; result?: GoalResult };
 
 function formatAmount(value: number, factor: number) {
   return formatTarget(D(value).times(factor));
@@ -68,8 +68,8 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
   const [rateText, setRateText] = useState(() => formatTarget(rate));
   const [seed, setSeed] = useState(initialSeed);
   const [preset, setPreset] = useState<string>();
-  const [completed, setCompleted] = useState<Completed | null>(null);
   const [applying, setApplying] = useState(false);
+  const [navigating, startNavigation] = useTransition();
   const [applyError, setApplyError] = useState<string>();
 
   const factor = currency === "IDR" ? rate : 1;
@@ -88,12 +88,11 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
     throttleAt: options.throttle ? numericValues.throttleAt : initial.throttleAt,
   });
   const input = parsed.success ? parsed.data : null;
-  const key = input ? JSON.stringify({ input, seed }) : null;
-  const isPending = key !== null && key !== completed?.key;
+  const { completed, current, isPending } = useGoalSimulation(input, seed);
   const rateNumber = parseSimulationNumber(rateText, true);
   const validRate = rateNumber !== undefined && rateNumber >= 1 && rateNumber <= 1e9;
-  const canApply = input !== null && completed?.key === key && completed.result !== undefined
-    && (currency === "USD" || validRate) && !applying;
+  const canApply = current?.result !== undefined
+    && (currency === "USD" || validRate) && !applying && !navigating;
 
   useEffect(() => {
     if (window.location.hash !== "#monte-carlo") return;
@@ -109,29 +108,6 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
     });
     return () => cancelAnimationFrame(frame);
   }, [userId]);
-
-  useEffect(() => {
-    if (!key) return;
-    const request = JSON.parse(key) as { input: GoalInput; seed: number };
-    let worker: Worker | undefined;
-    function finish(result?: GoalResult) {
-      worker?.terminate();
-      setCompleted({ key: key!, input: request.input, result });
-    }
-    function runLocally() {
-      try { finish(simulateGoalCompounding(request.input, request.seed)); }
-      catch { finish(); }
-    }
-    const timer = setTimeout(() => {
-      try {
-        worker = new Worker(new URL("./goal-compounding.worker.ts", import.meta.url));
-        worker.onmessage = ({ data }: MessageEvent<{ result?: GoalResult }>) => finish(data.result);
-        worker.onerror = () => runLocally();
-        worker.postMessage(request);
-      } catch { runLocally(); }
-    }, 150);
-    return () => { clearTimeout(timer); worker?.terminate(); };
-  }, [key]);
 
   function convertForm(from: number, to: number) {
     if (from === to) return;
@@ -187,14 +163,15 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
       });
       const body = await response.json();
       if (response.ok && body.ok) {
-        router.push("/roadmap");
+        startNavigation(() => router.push("/roadmap"));
         return;
       }
       setApplyError(body.error ?? "Gagal menerapkan simulasi ke Roadmap");
     } catch {
       setApplyError("Tidak dapat menghubungi server");
+    } finally {
+      setApplying(false);
     }
-    setApplying(false);
   }
 
   function field(name: GoalField, showHelp = true) {
@@ -346,11 +323,11 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
         <div className="min-w-0 space-y-4" aria-busy={isPending || undefined}>
           <div className="flex flex-wrap items-center justify-end gap-2">
             {applyError && <p className="text-xs text-rose-300" role="alert">{applyError}</p>}
-            <Button disabled={!canApply} onClick={applyToRoadmap}>{applying ? "Menerapkan…" : "Terapkan ke Roadmap"}</Button>
+            <Button disabled={!canApply} onClick={applyToRoadmap}>{applying || navigating ? "Menerapkan…" : "Terapkan ke Roadmap"}</Button>
           </div>
           {completed?.result ? <GoalResults result={completed.result} input={completed.input} currency={currency} factor={factor} /> : null}
           {!completed?.result && isPending ? <p className={`${goalCard} p-5 text-sm text-slate-400`} role="status">Menjalankan simulasi…</p> : null}
-          {key && completed?.key === key && !completed.result ? <p className={`${goalCard} p-5 text-sm text-rose-300`} role="alert">Simulasi gagal. Pilih Simulasi ulang untuk mencoba lagi.</p> : null}
+          {current && !current.result ? <p className={`${goalCard} p-5 text-sm text-rose-300`} role="alert">Simulasi gagal. Pilih Simulasi ulang untuk mencoba lagi.</p> : null}
         </div>
       </div>
     </section>

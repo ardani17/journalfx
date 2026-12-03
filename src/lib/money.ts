@@ -43,14 +43,14 @@ const pctFmt0 = new Intl.NumberFormat("id-ID", {
 });
 
 /** $248,40 — matches MDTP mockup number style (id-ID decimals) */
-export function fmtUSD(v: Decimal.Value | null | undefined, opts?: { compact?: boolean }): string {
+export function fmtUSD(v: Decimal.Value | null | undefined, opts?: { compact?: boolean; exact?: boolean }): string {
   const d = D(v);
   if (!d.isFinite()) return "—";
   const neg = d.isNegative();
   const abs = d.abs();
   const body = opts?.compact && abs.gte(1_000_000)
     ? `${usdFmt0.format(Number(abs.div(1_000_000)))}jt`
-    : usdFmt.format(abs.toString() as `${number}`);
+    : opts?.exact && abs.decimalPlaces() > 2 ? fmtDecimal(abs) : usdFmt.format(abs.toString() as `${number}`);
   return `${neg ? "−" : ""}$${body}`;
 }
 

@@ -10,7 +10,7 @@ export function labelGoalScenarios(
   const labels = new Map<string, number>();
   return newestFirst.toReversed().map(({ id, target, firstAppliedAt }) => {
     const date = firstAppliedAt ? fmtDateTimeID(firstAppliedAt, timezone) : "Tanggal penerapan tidak tercatat";
-    const label = `Target ${fmtUSD(target)} · ${date}`;
+    const label = `Target ${fmtUSD(target, { exact: true })} · ${date}`;
     const count = (labels.get(label) ?? 0) + 1;
     labels.set(label, count);
     return { id, name: count === 1 ? label : `${label} · #${count}` };

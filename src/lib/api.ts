@@ -28,11 +28,12 @@ export class ApiError extends Error {
 }
 
 /** Parse + validate a JSON body against a Zod schema; throws ApiError(400) on failure. */
-export async function parseBody<T>(req: Request, schema: ZodType<T>): Promise<T> {
+export async function parseBody<T>(req: Pick<Body, "json">, schema: ZodType<T>): Promise<T> {
   let raw: unknown;
   try {
     raw = await req.json();
-  } catch {
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
     throw new ApiError(400, "Isi permintaan tidak valid.");
   }
   const result = schema.safeParse(raw);
