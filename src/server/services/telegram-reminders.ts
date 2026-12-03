@@ -69,6 +69,14 @@ export async function runTelegramReminders() {
         if (!due.length || isQuietHour(channel, window.hour)) { result.skipped++; return; }
 
         const { date } = window;
+        const noticeId = (slot: typeof slots[number]) => `${reminderKind}:${userId}:${date}:${slot}`;
+        const claimed = await prisma.notification.findMany({
+          where: { userId, id: { in: due.map(noticeId) }, telegramClaimedAt: { not: null } },
+          select: { id: true },
+        });
+        const pending = due.filter((slot) => !claimed.some(({ id }) => id === noticeId(slot)));
+        if (!pending.length) { result.skipped++; return; }
+
         const { start, end } = zonedPeriod("DAILY", now, timezone);
         const [journals, tasks] = await Promise.all([
           incompleteJournals(userId, start, end, now, withinBudget),
@@ -87,7 +95,7 @@ export async function runTelegramReminders() {
           body.push(`${tasks} tugas hari ini masih menunggu.`);
           if (origin?.protocol === "https:") buttons.push([{ text: "Buka Tugas Hari Ini", url: new URL(`/tasks?date=${date}`, origin).href }]);
         }
-        for (const slot of due) {
+        for (const slot of pending) {
           if (!withinBudget()) { result.incomplete = true; return; }
           const time = channel[slot];
           const latest = slotWindow(new Date(), timezone);
@@ -95,14 +103,13 @@ export async function runTelegramReminders() {
             result.skipped++;
             continue;
           }
-          const id = `${reminderKind}:${userId}:${date}:${slot}`;
-          const { count } = await prisma.notification.createMany({
-            data: { id, userId, kind: reminderKind, title: "Pengingat Jurnal & Tugas", body: body.join("\n"), readAt: now },
+          const id = noticeId(slot);
+          await prisma.notification.createMany({
+            data: { id, userId, kind: reminderKind, title: "Pengingat Jurnal & Tugas", readAt: now },
             skipDuplicates: true,
           });
-          if (!count) { result.skipped++; continue; }
           const delivery = await dispatchNotification(userId, id, timezone, {
-            buttons,
+            body: body.join("\n"), buttons,
             stillDue: (current, at) => {
               if (current.telegramChatId !== channel.telegramChatId || !current.reminderEnabled ||
                   current.timezone !== timezone || current[slot] !== time || isQuietHour(current, Number(time.slice(0, 2)))) return false;
@@ -111,11 +118,8 @@ export async function runTelegramReminders() {
             },
           });
           if (delivery.delivered) result.sent++;
-          else if (delivery.suppressed) {
-            // No Telegram request was made. Do not consume a slot whose preferences changed before dispatch.
-            if (delivery.suppressed !== "duplicate") await prisma.notification.deleteMany({ where: { id, userId } });
-            result.skipped++;
-          } else result.failed++;
+          else if (delivery.suppressed) result.skipped++;
+          else result.failed++;
         }
       } catch {
         result.failed++;

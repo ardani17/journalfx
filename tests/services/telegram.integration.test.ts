@@ -287,6 +287,12 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("Telegram linking and outbound
       ] });
 
       vi.setSystemTime(new Date("2026-12-03T01:04:00Z"));
+      // Simulate a prior process exiting after recording the slot but before claiming it.
+      await prisma.notification.create({ data: {
+        id: `telegram-reminder:${alice.id}:2026-12-03:reminderMorning`,
+        userId: alice.id, kind: "telegram-reminder", title: "Pengingat Jurnal & Tugas",
+        body: "Stale count", readAt: new Date(),
+      } });
       await Promise.all([runTelegramReminders(), runTelegramReminders()]);
       expect(messages).toHaveLength(1);
       expect(messages[0]).toMatchObject({ chat_id: String(chat), text: expect.stringMatching(/1 trade[^\n]+\n1 tugas/) });
@@ -336,6 +342,13 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("Telegram linking and outbound
       }
       expect(messages).toHaveLength(3);
       await updateChannel(alice.id, { reminderEnabled: true });
+      const unavailable = vi.spyOn(prisma, "$transaction").mockRejectedValueOnce(new Error("DB transaction unavailable"));
+      try {
+        expect(await runTelegramReminders()).toMatchObject({ sent: 0, failed: 1 });
+      } finally {
+        unavailable.mockRestore();
+      }
+      expect(messages).toHaveLength(3);
       await runTelegramReminders();
       expect(messages).toHaveLength(4);
     } finally {
@@ -385,6 +398,9 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("Telegram linking and outbound
     vi.stubEnv("TELEGRAM_BOT_TOKEN", "");
     expect((await reminders(request(secret))).status).toBe(503);
     vi.stubEnv("TELEGRAM_BOT_TOKEN", "qa-bot-token");
+    const first = reminders(request(secret));
+    expect((await reminders(request(secret))).status).toBe(409);
+    expect((await first).status).toBe(200);
     expect((await reminders(request(secret))).status).toBe(200);
     expect(messages).toHaveLength(0);
   });

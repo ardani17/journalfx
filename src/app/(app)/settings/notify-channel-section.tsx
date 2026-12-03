@@ -15,6 +15,10 @@ const reminderFields = [
   ["reminderNoon", "Siang"],
   ["reminderNight", "Malam"],
 ] as const;
+const reminderKeys = reminderFields.map(([key]) => key);
+const independentFields = ["quietStartHour", "quietEndHour", "isActive", "reminderEnabled"] as const;
+type ChannelDraft = Omit<ChannelConfig, "quietStartHour" | "quietEndHour">
+  & Record<"quietStartHour" | "quietEndHour", number | "">;
 
 async function channelRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init);
@@ -30,7 +34,9 @@ const testMessages: Record<string, string> = {
 };
 
 export function NotifyChannelSection({ userId, initial }: { userId: string; initial: ChannelConfig }) {
-  const [cfg, setCfg] = useState(initial);
+  const [cfg, setCfg] = useState<ChannelDraft>(initial);
+  const [saved, setSaved] = useState(initial);
+  const optingOut = (saved.isActive && !cfg.isActive) || (saved.reminderEnabled && !cfg.reminderEnabled);
   const [chatId, setChatId] = useState(initial.telegramChatId ?? "");
   const [link, setLink] = useState<{ url: string; expiresAt: string; chatId: string } | null>(null);
   const [botUrl, setBotUrl] = useState<string | null>(null);
@@ -96,18 +102,30 @@ export function NotifyChannelSection({ userId, initial }: { userId: string; init
 
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setPending("save");
+    if (pending !== null) return;
     setError(null);
     setMsg(null);
+
+    const scheduleChanged = reminderKeys.some((key) => cfg[key] !== saved[key]);
+    const { reminderMorning, reminderNoon, reminderNight } = cfg;
+    const onlyOptOut = optingOut && (!event.currentTarget.checkValidity()
+      || (scheduleChanged && !(reminderMorning < reminderNoon && reminderNoon < reminderNight)));
+    const patch = Object.fromEntries(independentFields.filter((key) => (
+      cfg[key] !== saved[key] && (!onlyOptOut || cfg[key] === false)
+    )).map((key) => [key, cfg[key]]));
+    if (!onlyOptOut && scheduleChanged) Object.assign(patch, { reminderMorning, reminderNoon, reminderNight });
+    if (Object.keys(patch).length === 0) return;
+
+    setPending("save");
     try {
-      const { quietStartHour, quietEndHour, isActive, reminderEnabled, reminderMorning, reminderNoon, reminderNight } = cfg;
       const updated = await channelRequest<ChannelConfig>(CHANNEL_ENDPOINT, {
         method: "PUT",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ quietStartHour, quietEndHour, isActive, reminderEnabled, reminderMorning, reminderNoon, reminderNight }),
+        body: JSON.stringify(patch),
       });
+      setSaved(updated);
       setCfg(updated);
-      setMsg("Pengaturan notifikasi tersimpan.");
+      setMsg(onlyOptOut ? "Penonaktifan tersimpan. Perubahan lain tidak disimpan karena jam tidak valid." : "Pengaturan notifikasi tersimpan.");
     } catch (error) {
       setError(error instanceof Error ? error.message : "Gagal menyimpan pengaturan.");
     } finally {
@@ -175,13 +193,13 @@ export function NotifyChannelSection({ userId, initial }: { userId: string; init
               </p>
           ))}
         </form>
-        <form onSubmit={save} className="space-y-3">
+        <form onSubmit={save} className="space-y-3" noValidate={optingOut}>
           <div className="grid gap-3 sm:grid-cols-3">
             <Field label="Jam Tenang Mulai" htmlFor="nc-qs">
-              <Input id="nc-qs" type="number" min="0" max="23" value={cfg.quietStartHour} onChange={(e) => setCfg({ ...cfg, quietStartHour: Number(e.target.value) })} />
+              <Input id="nc-qs" type="number" min="0" max="23" required value={cfg.quietStartHour} onChange={(e) => setCfg({ ...cfg, quietStartHour: e.target.value === "" ? "" : e.target.valueAsNumber })} />
             </Field>
             <Field label="Jam Tenang Selesai" htmlFor="nc-qe">
-              <Input id="nc-qe" type="number" min="0" max="23" value={cfg.quietEndHour} onChange={(e) => setCfg({ ...cfg, quietEndHour: Number(e.target.value) })} />
+              <Input id="nc-qe" type="number" min="0" max="23" required value={cfg.quietEndHour} onChange={(e) => setCfg({ ...cfg, quietEndHour: e.target.value === "" ? "" : e.target.valueAsNumber })} />
             </Field>
             <div className="flex items-end">
               <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-line-soft bg-panel-2/50 px-3 py-2.5 text-xs text-muted">

@@ -1,5 +1,5 @@
 import { randomInt, randomUUID } from "node:crypto";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { createPrismaClient } from "../prisma/client";
 import { SESSION_COOKIE, signSession } from "../src/lib/session";
 
@@ -79,13 +79,46 @@ test("preserves the verified Telegram connection and saves reminder settings", a
     ]) {
       expect((await page.request.put(endpoint, { data: schedule })).status()).toBe(400);
     }
-    await expect(await page.request.put(endpoint, { data: { reminderEnabled: false } })).toBeOK();
-    await expect(await page.request.put(endpoint, { data: { quietStartHour: 21 } })).toBeOK();
+    const save = async (tab: Page, data: object) => {
+      const response = tab.waitForResponse((res) => res.url().endsWith(endpoint) && res.request().method() === "PUT");
+      await tab.getByRole("button", { name: "Simpan Pengaturan" }).click();
+      const result = await response;
+      expect(result.status()).toBe(200);
+      expect(result.request().postDataJSON()).toEqual(data);
+    };
+    const stale = await page.context().newPage();
+    await stale.goto("/settings");
+    await expect(stale.getByRole("checkbox", { name: "Aktifkan pengingat jurnal dan tugas" })).toBeChecked();
+    await enabled.uncheck();
+    await morning.fill("07:15");
+    await save(page, { reminderEnabled: false, reminderMorning: "07:15", reminderNoon: "12:15", reminderNight: "20:45" });
+    await expect(page.getByText("Pengaturan notifikasi tersimpan.")).toBeVisible();
+    await stale.getByLabel("Jam Tenang Mulai", { exact: true }).fill("21");
+    await save(stale, { quietStartHour: 21 });
+    await expect(stale.getByRole("checkbox", { name: "Aktifkan pengingat jurnal dan tugas" })).not.toBeChecked();
+    await expect(stale.getByLabel("Pagi", { exact: true })).toHaveValue("07:15");
+    await stale.close();
+
+    await enabled.check();
+    await save(page, { reminderEnabled: true });
+    await expect(page.getByText("Pengaturan notifikasi tersimpan.")).toBeVisible();
+    await morning.clear();
+    await enabled.uncheck();
+    await save(page, { reminderEnabled: false });
+    const partialSave = page.getByRole("status").filter({ hasText: "Penonaktifan tersimpan." });
+    await expect(partialSave).toBeVisible();
+    await expect(morning).toHaveValue("07:15");
+
+    await morning.fill("13:00");
+    await page.getByRole("checkbox", { name: "Aktifkan notifikasi Telegram" }).uncheck();
+    await save(page, { isActive: false });
+    await expect(partialSave).toBeVisible();
+    await expect(morning).toHaveValue("07:15");
     const config = await page.request.get(endpoint);
     await expect(config).toBeOK();
     expect(await config.json()).toMatchObject({ ok: true, data: {
-      telegramChatId: chatId, isActive: true, quietStartHour: 21, quietEndHour: 7, timezone: "Asia/Makassar",
-      reminderEnabled: false, reminderMorning: "07:30", reminderNoon: "12:15", reminderNight: "20:45",
+      telegramChatId: chatId, isActive: false, quietStartHour: 21, quietEndHour: 7, timezone: "Asia/Makassar",
+      reminderEnabled: false, reminderMorning: "07:15", reminderNoon: "12:15", reminderNight: "20:45",
     } });
     await page.screenshot({ path: testInfo.outputPath("telegram-verified-desktop.png") });
     await page.setViewportSize({ width: 390, height: 844 });

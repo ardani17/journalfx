@@ -174,6 +174,7 @@ function pauseReason(channel: Pick<Preferences, "isActive" | "quietStartHour" | 
 
 type ReminderDelivery = {
   stillDue: (channel: DeliveryChannel, now: Date) => boolean;
+  body: string;
   buttons: TelegramButton[][];
 };
 
@@ -202,27 +203,39 @@ export async function dispatchNotification(
   if (paused) return { delivered: false, suppressed: paused };
 
   // Commit the claim before calling Telegram. A timeout can mean the message was delivered.
+  const claim = { id: notificationId, userId, telegramClaimedAt: new Date() };
   const { count } = await prisma.notification.updateMany({
-    where: { id: notificationId, userId, telegramClaimedAt: null },
-    data: { telegramClaimedAt: new Date() },
+    where: { id: notificationId, userId, telegramClaimedAt: null }, data: { telegramClaimedAt: claim.telegramClaimedAt },
   });
   if (!count) return { delivered: false, suppressed: "duplicate" };
 
-  return prisma.$transaction(async (tx) => {
-    // Keep the chat bound to this account throughout dispatch.
-    const [channel] = await tx.$queryRaw<DeliveryChannel[]>`
-      SELECT c."telegramChatId", c."quietStartHour", c."quietEndHour", c."isActive",
-             c."reminderEnabled", c."reminderMorning", c."reminderNoon", c."reminderNight", u."timezone"
-      FROM "NotificationChannel" c JOIN "User" u ON u."id" = c."userId"
-      WHERE c."userId" = ${userId} FOR SHARE OF c
-    `;
-    if (channel?.telegramChatId !== chatId) return { delivered: false, suppressed: "not-configured" };
-    const paused = pauseReason(channel, reminder ? channel.timezone : userTimezone);
-    if (paused) return { delivered: false, suppressed: paused };
-    if (reminder && !reminder.stillDue(channel, new Date())) return { delivered: false, suppressed: "schedule-changed" };
+  let delivery: "pending" | "attempted" | "released" = "pending";
+  try {
+    return await prisma.$transaction(async (tx): Promise<DispatchResult> => {
+      // Keep the chat bound to this account throughout dispatch.
+      const [channel] = await tx.$queryRaw<DeliveryChannel[]>`
+        SELECT c."telegramChatId", c."quietStartHour", c."quietEndHour", c."isActive",
+               c."reminderEnabled", c."reminderMorning", c."reminderNoon", c."reminderNight", u."timezone"
+        FROM "NotificationChannel" c JOIN "User" u ON u."id" = c."userId"
+        WHERE c."userId" = ${userId} FOR SHARE OF c
+      `;
+      if (channel?.telegramChatId !== chatId) return { delivered: false, suppressed: "not-configured" };
+      const paused = pauseReason(channel, reminder ? channel.timezone : userTimezone);
+      if (paused) return { delivered: false, suppressed: paused };
+      if (reminder && !reminder.stillDue(channel, new Date())) return { delivered: false, suppressed: "schedule-changed" };
 
-    const icon = notice.severity === "CRITICAL" ? "🚨" : notice.severity === "WARNING" ? "⚠️" : "ℹ️";
-    const delivered = await sendTelegramText(chatId, `${icon} ${notice.title}${notice.body ? `\n${notice.body}` : ""}\n\n— ${APP_NAME}`, reminder?.buttons);
-    return { delivered, suppressed: null };
-  }, { timeout: 12000 });
+      const icon = notice.severity === "CRITICAL" ? "🚨" : notice.severity === "WARNING" ? "⚠️" : "ℹ️";
+      const body = reminder?.body ?? notice.body;
+      // A timed-out transaction callback can resume after its caller has released the claim.
+      if (delivery !== "pending") return { delivered: false, suppressed: "duplicate" };
+      delivery = "attempted";
+      const delivered = await sendTelegramText(chatId, `${icon} ${notice.title}${body ? `\n${body}` : ""}\n\n— ${APP_NAME}`, reminder?.buttons);
+      return { delivered, suppressed: null };
+    }, { timeout: 12000 });
+  } finally {
+    if (delivery === "pending") {
+      delivery = "released";
+      if (reminder) await prisma.notification.updateMany({ where: claim, data: { telegramClaimedAt: null } });
+    }
+  }
 }
