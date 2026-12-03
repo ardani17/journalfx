@@ -8,6 +8,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/) / releases are tagged `v
 
 ## [Unreleased]
 
+- Configure three daily Telegram reminders for incomplete trading journals and pending tasks. Reminders are opt-in and use the account's timezone and quiet hours.
+- Load fresh Telegram menu data without waiting for callback acknowledgment, and skip unused opening-balance calculations in the bot's weekly summary.
+
 ## [1.4.9] — 2026-12-03
 
 ### Added

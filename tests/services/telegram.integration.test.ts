@@ -10,6 +10,11 @@ import { weeklySummary } from "@/server/services/ledger";
 import { GET as getBot, POST as createLink } from "@/app/api/notifications/channels/telegram-link/route";
 import { POST as testDelivery, PUT as updatePreferences } from "@/app/api/notifications/channels/route";
 import { POST as webhook } from "@/app/api/integrations/telegram/webhook/route";
+import { POST as reminders } from "@/app/api/internal/telegram/reminders/route";
+import { runTelegramReminders as scanReminders } from "@/server/services/telegram-reminders";
+import { createPrismaClient } from "../../prisma/client";
+
+const runTelegramReminders = async () => (await scanReminders(prisma)).result;
 
 vi.mock("@/server/auth", () => ({ requireUser: vi.fn() }));
 
@@ -95,6 +100,26 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("Telegram linking and outbound
       }),
     }));
   }
+
+  it("rejects stale schedules without discarding an explicit opt-out", async () => {
+    const user = await createUser();
+    const put = (data: object) => {
+      vi.mocked(requireUser).mockResolvedValueOnce(user);
+      return updatePreferences(new Request("https://example.test/api/notifications/channels", {
+        method: "PUT", body: JSON.stringify(data),
+      }));
+    };
+    const expectedSchedule = { reminderMorning: "08:00", reminderNoon: "12:00", reminderNight: "20:00" };
+    expect((await put({ quietStartHour: null })).status).toBe(400);
+    expect((await put({ quietEndHour: false })).status).toBe(400);
+    expect((await put({ ...expectedSchedule, reminderNoon: "12:30", reminderEnabled: true, expectedSchedule })).status).toBe(200);
+    const stale = { ...expectedSchedule, reminderMorning: "07:30", expectedSchedule };
+    expect((await put(stale)).status).toBe(409);
+    const response = await put({ ...stale, reminderEnabled: false });
+    expect(response.status).toBe(200);
+    expect((await response.json()).data).toMatchObject({ reminderEnabled: false, reminderNoon: "12:30", scheduleConflict: true });
+    expect(await channelConfig(user.id)).toMatchObject({ reminderEnabled: false, reminderMorning: "08:00", reminderNoon: "12:30" });
+  });
 
   it("binds only private authenticated Start updates and permits one owner for each chat", async () => {
     const [alice, bob] = await Promise.all([createUser(), createUser()]);
@@ -252,6 +277,180 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("Telegram linking and outbound
     expect(await dispatchNotification(alice.id, timeout.id)).toEqual({ delivered: false, suppressed: null });
     expect((await dispatchNotification(alice.id, timeout.id)).suppressed).toBe("duplicate");
     expect(messages).toHaveLength(4);
+  });
+
+  it("checks only actionable work at each local reminder slot and sends at most once", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const [alice, bob] = await Promise.all([createUser(), createUser()]);
+      const chat = randomInt(100_000_000, 2_147_483_646);
+      await prisma.user.update({ where: { id: alice.id }, data: { timezone: "Asia/Jakarta" } });
+      await prisma.notificationChannel.createMany({ data: [
+        { userId: alice.id, telegramChatId: String(chat), reminderEnabled: true, reminderNoon: "12:34" },
+        { userId: bob.id, telegramChatId: String(chat + 1), reminderEnabled: true },
+      ] });
+      const plan = await prisma.dailyPlan.create({ data: { userId: alice.id, date: new Date("2026-12-03") } });
+      const task = await prisma.dailyActivity.create({ data: {
+        dailyPlanId: plan.id, requestId: randomUUID(), requestScope: `qa:${alice.id}`, plan: "Private task", kind: "GENERAL",
+      } });
+      await prisma.dailyPlan.create({ data: {
+        userId: bob.id, date: new Date("2026-12-02"), activities: { create: {
+          requestId: randomUUID(), requestScope: `qa:${bob.id}`, plan: "Other account task", kind: "GENERAL",
+        } },
+      } });
+      const project = await prisma.project.create({ data: { userId: alice.id, name: "QA", initialCapital: 200 } });
+      const account = await prisma.tradingAccount.create({ data: { userId: alice.id, projectId: project.id, name: "QA" } });
+      const instrument = await prisma.instrument.create({ data: { ownerId: alice.id, symbol: "QAUSD", name: "QA", category: "forex" } });
+      const base = { userId: alice.id, accountId: account.id, instrumentId: instrument.id, direction: "LONG", status: "CLOSED", lot: 1, entryPrice: 1, entryAt: new Date("2026-12-02T16:00:00Z") } as const;
+      const trade = await prisma.trade.create({ data: { ...base, exitAt: new Date("2026-12-02T17:00:00Z") } });
+      await prisma.trade.createMany({ data: [
+        { ...base, exitAt: new Date("2026-12-02T16:59:59.999Z") },
+        { ...base, exitAt: new Date("2026-12-03T14:00:00Z") },
+        { ...base, status: "PARTIAL", exitAt: new Date("2026-12-02T18:00:00Z") },
+      ] });
+
+      vi.setSystemTime(new Date("2026-12-03T01:04:00Z"));
+      // Simulate a prior process exiting after recording the slot but before claiming it.
+      await prisma.notification.create({ data: {
+        id: `telegram-reminder:${alice.id}:2026-12-03:reminderMorning`,
+        userId: alice.id, kind: "telegram-reminder", title: "Pengingat Jurnal & Tugas",
+        body: "Stale count", readAt: new Date(),
+      } });
+      await Promise.all([runTelegramReminders(), runTelegramReminders()]);
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toMatchObject({ chat_id: String(chat), text: expect.stringMatching(/1 trade[^\n]+\n1 tugas/) });
+      expect(messages[0]?.text).not.toContain(task.plan);
+      expect(messages[0]?.reply_markup?.inline_keyboard.flat().map(({ url }) => url)).toEqual([
+        "https://journal.example.test/journal?status=CLOSED", "https://journal.example.test/tasks?date=2026-12-03",
+      ]);
+      expect(await prisma.notification.count({ where: { userId: alice.id, readAt: { not: null }, telegramClaimedAt: { not: null } } })).toBe(1);
+      await updateChannel(alice.id, { reminderMorning: "08:06" });
+      vi.setSystemTime(new Date("2026-12-03T01:06:00Z"));
+      await runTelegramReminders();
+      expect(messages).toHaveLength(1);
+
+      await prisma.dailyActivity.update({ where: { id: task.id }, data: { status: "COMPLETED" } });
+      await prisma.tradeJournal.create({ data: { tradeId: trade.id, lessons: "Done", postChecklist: { checked: true } } });
+      vi.setSystemTime(new Date("2026-12-03T05:33:00Z"));
+      await runTelegramReminders();
+      expect(messages).toHaveLength(1);
+      vi.setSystemTime(new Date("2026-12-03T05:34:00Z"));
+      await runTelegramReminders();
+      expect(messages).toHaveLength(1);
+      await prisma.dailyActivity.update({ where: { id: task.id }, data: { status: "PENDING" } });
+      await runTelegramReminders();
+      expect(messages).toHaveLength(2);
+      expect(messages[1]?.text).not.toContain("trade");
+
+      vi.setSystemTime(new Date("2026-12-03T13:00:00Z"));
+      await updateChannel(alice.id, { quietStartHour: 20, quietEndHour: 7 });
+      await runTelegramReminders();
+      expect(messages).toHaveLength(2);
+      await updateChannel(alice.id, { quietStartHour: 22 });
+      await runTelegramReminders();
+      expect(messages).toHaveLength(3);
+
+      vi.setSystemTime(new Date("2026-12-04T01:06:00Z"));
+      await prisma.dailyPlan.update({ where: { id: plan.id }, data: { date: new Date("2026-12-04") } });
+      const intercept = vi.spyOn(prisma.notification, "createMany").mockImplementationOnce((args) =>
+        prisma.$transaction(async (tx) => {
+          await tx.notificationChannel.update({ where: { userId: alice.id }, data: { reminderEnabled: false } });
+          return tx.notification.createMany(args);
+        }) as ReturnType<typeof prisma.notification.createMany>,
+      );
+      try {
+        await runTelegramReminders();
+      } finally {
+        intercept.mockRestore();
+      }
+      expect(messages).toHaveLength(3);
+      await updateChannel(alice.id, { reminderEnabled: true });
+      const unavailable = vi.spyOn(prisma, "$transaction").mockRejectedValueOnce(new Error("DB transaction unavailable"));
+      try {
+        expect(await runTelegramReminders()).toMatchObject({ sent: 0, failed: 1 });
+      } finally {
+        unavailable.mockRestore();
+      }
+      expect(messages).toHaveLength(3);
+      await runTelegramReminders();
+      expect(messages).toHaveLength(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not retry a timed-out slot when the local clock repeats", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const user = await createUser();
+      const chatId = String(randomInt(100_000_000, 2_147_483_646));
+      await prisma.user.update({ where: { id: user.id }, data: { timezone: "America/New_York" } });
+      await prisma.notificationChannel.create({ data: {
+        userId: user.id, telegramChatId: chatId, reminderEnabled: false,
+        reminderMorning: "01:30", quietStartHour: 0, quietEndHour: 0,
+      } });
+      await prisma.dailyPlan.create({ data: {
+        userId: user.id, date: new Date("2026-11-01"), activities: { create: {
+          requestId: randomUUID(), requestScope: `qa:${user.id}`, plan: "Private task", kind: "GENERAL",
+        } },
+      } });
+      vi.setSystemTime(new Date("2026-11-01T05:30:00Z"));
+      await runTelegramReminders();
+      expect(messages).toHaveLength(0);
+      await updateChannel(user.id, { reminderEnabled: true });
+      vi.mocked(fetch).mockRejectedValueOnce(new DOMException("Timed out", "TimeoutError"));
+      expect(await runTelegramReminders()).toMatchObject({ failed: 1, sent: 0 });
+      vi.setSystemTime(new Date("2026-11-01T06:30:00Z"));
+      expect(await runTelegramReminders()).toMatchObject({ failed: 0, sent: 0 });
+      expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("wraps the scheduler scan after a partial tick and uses a bounded database client", async () => {
+    const users = await Promise.all([createUser(), createUser()]);
+    const [first, last] = users.map(({ id }) => `qa-cursor-${id}`).sort() as [string, string];
+    await prisma.notificationChannel.createMany({ data: users.map(({ id }, index) => ({
+      id: `qa-cursor-${id}`, userId: id, telegramChatId: String(randomInt(3_000_000_000, 4_000_000_000) + index),
+      reminderEnabled: true,
+    })) });
+    const db = createPrismaClient(undefined, 5_000);
+    try {
+      expect(await db.$queryRaw`SHOW statement_timeout`).toEqual([{ statement_timeout: "5s" }]);
+      const scans = vi.spyOn(db.notificationChannel, "findMany");
+      try {
+        await scanReminders(db, first);
+        expect(scans.mock.calls.slice(0, 3).map(([query]) => query?.where?.id)).toEqual([
+          { gt: first }, { gt: last }, { gt: "", lte: first },
+        ]);
+      } finally {
+        scans.mockRestore();
+      }
+    } finally {
+      await db.$disconnect();
+      await prisma.notificationChannel.deleteMany({ where: { id: { in: [first, last] } } });
+    }
+  });
+
+  it("rejects unauthenticated scheduler requests without dispatching", async () => {
+    const request = (secret?: string) => new Request("http://127.0.0.1:3000/api/internal/telegram/reminders", {
+      method: "POST", headers: secret ? { "x-telegram-reminder-secret": secret } : {},
+    });
+    vi.stubEnv("TELEGRAM_REMINDER_SECRET", "");
+    expect((await reminders(request())).status).toBe(503);
+    const secret = "scheduler-test-secret-for-isolated-test-only";
+    vi.stubEnv("TELEGRAM_REMINDER_SECRET", secret);
+    expect((await reminders(request())).status).toBe(401);
+    expect((await reminders(request("x".repeat(secret.length)))).status).toBe(401);
+    vi.stubEnv("TELEGRAM_BOT_TOKEN", "");
+    expect((await reminders(request(secret))).status).toBe(503);
+    vi.stubEnv("TELEGRAM_BOT_TOKEN", "qa-bot-token");
+    const first = reminders(request(secret));
+    expect((await reminders(request(secret))).status).toBe(409);
+    expect((await first).status).toBe(200);
+    expect((await reminders(request(secret))).status).toBe(200);
+    expect(messages).toHaveLength(0);
   });
 
   it("responds with retry guidance when Telegram rejects a welcome or Chat ID message", async () => {

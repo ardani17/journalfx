@@ -790,6 +790,10 @@ model NotificationChannel {
   quietStartHour   Int      @default(22) // local user tz
   quietEndHour     Int      @default(7)
   isActive         Boolean  @default(true)
+  reminderEnabled  Boolean  @default(false)
+  reminderMorning  String   @default("08:00") @db.VarChar(5)
+  reminderNoon     String   @default("12:00") @db.VarChar(5)
+  reminderNight    String   @default("20:00") @db.VarChar(5)
   updatedAt        DateTime @updatedAt
 }
 

@@ -23,6 +23,7 @@ COPY --from=builder /app/prisma7.config.ts ./prisma7.config.ts
 COPY --from=builder /app/src/generated/prisma ./src/generated/prisma
 COPY --from=builder ["/app/src/app/(app)/tasks/document.html", "./src/app/(app)/tasks/document.html"]
 COPY --from=builder /app/next.config.mjs ./next.config.mjs
+COPY --from=builder /app/scripts/run-telegram-reminders.mjs ./scripts/run-telegram-reminders.mjs
 RUN mkdir -p /app/uploads && chown -R mdtp:mdtp /app/uploads
 USER mdtp
 EXPOSE 3000

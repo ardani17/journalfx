@@ -1,0 +1,5 @@
+ALTER TABLE "NotificationChannel"
+  ADD COLUMN "reminderEnabled" BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN "reminderMorning" VARCHAR(5) NOT NULL DEFAULT '08:00',
+  ADD COLUMN "reminderNoon" VARCHAR(5) NOT NULL DEFAULT '12:00',
+  ADD COLUMN "reminderNight" VARCHAR(5) NOT NULL DEFAULT '20:00';

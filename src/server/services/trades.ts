@@ -230,6 +230,19 @@ export function tradeFilterWhere(userId: string, filter: Omit<ListTradesFilter, 
   };
 }
 
+export async function tradeIdsWithCheckedItem(userId: string, tradeIds: string[], db: Prisma.TransactionClient = prisma) {
+  const rows = tradeIds.length ? await db.$queryRaw<{ tradeId: string }[]>`
+    SELECT j."tradeId"
+    FROM "TradeJournal" j
+    JOIN "Trade" t ON t."id" = j."tradeId"
+    WHERE t."userId" = ${userId}
+      AND j."tradeId" IN (${Prisma.join(tradeIds)})
+      AND jsonb_typeof(j."postChecklist") = 'object'
+      AND jsonb_path_exists(j."postChecklist", '$.* ? (@.type() == "boolean" && @ == true)')
+  ` : [];
+  return new Set(rows.map(({ tradeId }) => tradeId));
+}
+
 export async function listTrades(userId: string, filter: ListTradesFilter, { includeJournalCompletion = false } = {}) {
   const sort = filter.sort ?? "desc";
   const where = tradeFilterWhere(userId, filter);
@@ -250,16 +263,7 @@ export async function listTrades(userId: string, filter: ListTradesFilter, { inc
       : prisma.trade.findMany({ ...page, include: { ...relations, journal: { select: { tags: true, mistakes: true } } } }),
     prisma.trade.count({ where }),
   ]);
-  const checkedItems = includeJournalCompletion && items.length ? await prisma.$queryRaw<{ tradeId: string }[]>`
-    SELECT j."tradeId"
-    FROM "TradeJournal" j
-    JOIN "Trade" t ON t."id" = j."tradeId"
-    WHERE t."userId" = ${userId}
-      AND j."tradeId" IN (${Prisma.join(items.map(({ id }) => id))})
-      AND jsonb_typeof(j."postChecklist") = 'object'
-      AND jsonb_path_exists(j."postChecklist", '$.* ? (@.type() == "boolean" && @ == true)')
-  ` : [];
-  const checkedTradeIds = new Set(checkedItems.map(({ tradeId }) => tradeId));
+  const checkedTradeIds = includeJournalCompletion ? await tradeIdsWithCheckedItem(userId, items.map(({ id }) => id)) : new Set<string>();
   return {
     items: items.map(({ journal, ...trade }) => ({
       ...trade,
