@@ -1,6 +1,9 @@
 import { requireUser } from "@/server/auth";
 import { getRoadmap } from "@/server/services/roadmap";
 import { describeProjection, frequencyDetails } from "@/lib/finance/compounding";
+import { goalPathCount } from "@/lib/finance/goal-compounding";
+import { formatGoalDuration } from "@/lib/finance/goal-duration";
+import { labelGoalScenarios } from "@/lib/finance/roadmap";
 import { PageHeader, PageShell } from "@/components/ui/page-header";
 import { ScenarioFacts } from "@/components/planning/scenario-facts";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,18 +17,21 @@ import { ActiveScenarioForm } from "./active-scenario-form";
 
 export const metadata = { title: "Target Proyek" };
 
+type RoadmapProjection = Awaited<ReturnType<typeof getRoadmap>>["projection"];
+
 export default async function RoadmapPage() {
   const user = await requireUser();
   const roadmap = await getRoadmap(user.id);
-  const { balance, initial, target, parameters, milestones } = roadmap;
+  const { balance, initial, target, projection, milestones } = roadmap;
   const progressPct = target.gt(0) ? balance.div(target).times(100).toNumber() : 0;
   const progressLabel = fmtNum(progressPct, Math.abs(progressPct) < 1 ? 2 : 1);
   const next = milestones.find((milestone) => !milestone.achievedAt);
-  const unit = frequencyDetails[parameters.frequency].unit;
+  const timezone = isValidTimezone(user.timezone) ? user.timezone : DEFAULT_TZ;
   const achievementDate = new Intl.DateTimeFormat("id-ID", {
-    day: "numeric", month: "short", year: "numeric",
-    timeZone: isValidTimezone(user.timezone) ? user.timezone : DEFAULT_TZ,
+    day: "numeric", month: "short", year: "numeric", timeZone: timezone,
   });
+  const goalOptions = labelGoalScenarios(roadmap.goalScenarios, timezone);
+  const activeGoal = goalOptions.find(({ id }) => id === roadmap.activeGoalScenarioId) ?? null;
   const phases = milestones.filter(({ amount }) =>
     amount.gt(initial) && (amount.eq(target) || [1_000, 10_000, 100_000].some((phaseEnd) => amount.eq(phaseEnd))),
   );
@@ -39,9 +45,11 @@ export default async function RoadmapPage() {
       />
 
       <ActiveScenarioForm
-        key={roadmap.scenario?.id ?? "default"}
+        key={activeGoal ? `goal:${activeGoal.id}` : roadmap.scenario?.id ?? "default"}
         active={roadmap.scenario}
         options={roadmap.options}
+        activeGoal={activeGoal}
+        goalOptions={goalOptions}
       />
 
       {phases.length > 0 && (
@@ -61,7 +69,7 @@ export default async function RoadmapPage() {
                   </span>
                   <p className="text-xs font-bold">Fase {i + 1}</p>
                   <p className="tnum text-[11px] text-muted">{fmtUSD(phases[i - 1]?.amount ?? initial)} → {fmtUSD(phase.amount)}</p>
-                  <p className="tnum text-[10px] text-faint">{milestoneEstimate(phase.cycle, unit)}</p>
+                  <p className="tnum text-[10px] text-faint">{milestoneEstimate(phase.step, projection)}</p>
                 </div>
               </div>
             ))}
@@ -77,14 +85,14 @@ export default async function RoadmapPage() {
               <TableWrap>
                 <Table aria-label="Tonggak Pencapaian">
                   <THead>
-                    <TR><TH>Milestone</TH><TH className="text-right">Target</TH><TH>Estimasi dari awal</TH><TH>Status Aktual</TH><TH>Tercapai</TH></TR>
+                    <TR><TH>Milestone</TH><TH className="text-right">Target</TH><TH>{projection.kind === "goal" ? "Estimasi jalur utama" : "Estimasi dari awal"}</TH><TH>Status Aktual</TH><TH>Tercapai</TH></TR>
                   </THead>
                   <TBody>
                     {milestones.map((milestone, i) => (
                       <TR key={milestone.amount.toString()} className={cn(milestone.achievedAt && "bg-primary/5")}>
                         <TD className="text-xs font-medium">#{i + 1}</TD>
                         <TD className="tnum text-right text-xs font-semibold">{fmtUSD(milestone.amount)}</TD>
-                        <TD className="text-xs text-muted">{milestoneEstimate(milestone.cycle, unit)}</TD>
+                        <TD className="text-xs text-muted">{milestoneEstimate(milestone.step, projection)}</TD>
                         <TD className="text-xs">
                           {milestone.achievedAt ? (
                             <Badge tone="success"><CheckCircle2 className="h-3 w-3" aria-hidden /> Tercapai</Badge>
@@ -124,7 +132,9 @@ export default async function RoadmapPage() {
           <Card className="panel-gradient">
             <CardHeader><CardTitle>Estimasi Proyek</CardTitle></CardHeader>
             <CardContent>
-              <ScenarioFacts scenario={parameters} estimate={describeProjection(roadmap.projection, parameters.frequency)} />
+              {projection.kind === "goal"
+                ? <GoalPlanFacts projection={projection} />
+                : <ScenarioFacts scenario={projection.parameters} estimate={describeProjection(projection, projection.parameters.frequency)} />}
             </CardContent>
           </Card>
 
@@ -149,10 +159,38 @@ export default async function RoadmapPage() {
   );
 }
 
-function milestoneEstimate(cycle: number | null, unit: string) {
-  if (cycle === null) return "Belum tercapai di simulasi";
-  if (cycle === 0) return "Sejak awal";
-  return `${fmtNum(cycle, 0)} ${unit}`;
+function milestoneEstimate(step: number | null, projection: RoadmapProjection) {
+  if (step === 0) return "Sejak awal";
+  if (projection.kind === "goal") {
+    return step === null ? "Belum tercapai di jalur utama" : `${fmtNum(step, 0)} trade · ${formatGoalDuration(step, projection.input)}`;
+  }
+  if (step === null) return "Belum tercapai di simulasi";
+  return `${fmtNum(step, 0)} ${frequencyDetails[projection.parameters.frequency].unit}`;
+}
+
+function GoalPlanFacts({ projection }: { projection: Extract<RoadmapProjection, { kind: "goal" }> }) {
+  const { input, reachedCount, ruinedCount, medianTrades } = projection;
+  const pct = (count: number) => `${fmtNum(100 * count / goalPathCount, 1)}%`;
+  const rows = [
+    ["Modal Awal", fmtUSD(input.capital)],
+    ["Target Akhir", fmtUSD(input.target)],
+    ["Risiko per trade", `${fmtNum(input.risk)}%`],
+    ["Win rate", `${fmtNum(input.winRate, 1)}%`],
+    ["Rasio imbal hasil terhadap risiko", `1:${fmtNum(input.rewardRisk, 2)}`],
+    ["Peluang sukses", `${pct(reachedCount)} · ${reachedCount}/${goalPathCount} jalur`],
+    ["Risiko ruin", pct(ruinedCount)],
+    ["Median waktu jalur sukses", medianTrades === null ? "Belum tercapai" : milestoneEstimate(medianTrades, projection)],
+  ];
+  return (
+    <dl className="space-y-2 text-xs">
+      {rows.map(([label, value]) => (
+        <div key={label} className="flex justify-between gap-3 border-b border-line-soft py-1.5">
+          <dt className="text-faint">{label}</dt>
+          <dd className="tnum break-words text-right font-semibold text-ink">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
 }
 
 function ProgressRing({ pct, label }: { pct: number; label: string }) {

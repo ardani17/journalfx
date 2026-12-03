@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { CalendarDays, ChevronDown, Dices, RotateCcw, Settings2, Shield, Target, TrendingUp, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -11,6 +12,7 @@ import {
 } from "@/lib/finance/goal-compounding";
 import { monteCarloEquityStorageKey, parseMonteCarloEquity } from "@/lib/finance/trading-capital";
 import { D, fmtNum } from "@/lib/money";
+import { normalizeNumericInput } from "@/lib/number-input";
 import { GoalResults, goalCard, type GoalCurrency } from "./goal-results";
 import { formatTarget, parseSimulationNumber } from "./simulator-input";
 
@@ -40,7 +42,7 @@ type GoalForm = Record<GoalField, string>;
 type Completed = { key: string; input: GoalInput; result?: GoalResult };
 
 function formatAmount(value: number, factor: number) {
-  return formatTarget(D(value).times(factor).toDecimalPlaces(8));
+  return formatTarget(D(value).times(factor));
 }
 
 function initialForm(input: GoalInput, factor = 1): GoalForm {
@@ -58,6 +60,7 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
   quote: JisdorQuote | null;
   title: string;
 }) {
+  const router = useRouter();
   const [form, setForm] = useState(() => initialForm(initial));
   const [options, setOptions] = useState(() => initialOptions(initial));
   const [currency, setCurrency] = useState<GoalCurrency>("USD");
@@ -66,11 +69,14 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
   const [seed, setSeed] = useState(initialSeed);
   const [preset, setPreset] = useState<string>();
   const [completed, setCompleted] = useState<Completed | null>(null);
+  const [applying, setApplying] = useState(false);
+  const [applyError, setApplyError] = useState<string>();
 
   const factor = currency === "IDR" ? rate : 1;
   const numericValues = Object.fromEntries(goalNumericKeys.map((key) => {
-    const value = parseSimulationNumber(form[key], amountKeys.has(key) || key === "maxTrades");
-    return [key, value !== undefined && amountKeys.has(key) ? D(value).div(factor).toNumber() : value];
+    if (!amountKeys.has(key)) return [key, parseSimulationNumber(form[key], key === "maxTrades")];
+    const value = normalizeNumericInput(form[key], true);
+    return [key, value === undefined ? undefined : D(value).div(factor).toNumber()];
   }));
   const parsed = goalSchema.safeParse({
     ...numericValues, ...options,
@@ -86,6 +92,8 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
   const isPending = key !== null && key !== completed?.key;
   const rateNumber = parseSimulationNumber(rateText, true);
   const validRate = rateNumber !== undefined && rateNumber >= 1 && rateNumber <= 1e9;
+  const canApply = input !== null && completed?.key === key && completed.result !== undefined
+    && (currency === "USD" || validRate) && !applying;
 
   useEffect(() => {
     if (window.location.hash !== "#monte-carlo") return;
@@ -130,8 +138,8 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
     setForm((current) => {
       const next = { ...current };
       for (const name of amountFields) {
-        const value = parseSimulationNumber(current[name], true);
-        if (value !== undefined) next[name] = formatTarget(D(value).div(from).times(to).toDecimalPlaces(8));
+        const value = normalizeNumericInput(current[name], true);
+        if (value !== undefined) next[name] = formatTarget(D(value).div(from).times(to));
       }
       return next;
     });
@@ -167,6 +175,28 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
     setForm((current) => ({ ...current, [name]: value }));
   }
 
+  async function applyToRoadmap() {
+    if (!canApply || !input) return;
+    setApplying(true);
+    setApplyError(undefined);
+    try {
+      const response = await fetch("/api/roadmap", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ goalPlan: { input, seed } }),
+      });
+      const body = await response.json();
+      if (response.ok && body.ok) {
+        router.push("/roadmap");
+        return;
+      }
+      setApplyError(body.error ?? "Gagal menerapkan simulasi ke Roadmap");
+    } catch {
+      setApplyError("Tidak dapat menghubungi server");
+    }
+    setApplying(false);
+  }
+
   function field(name: GoalField, showHelp = true) {
     const meta = goalFields[name];
     const id = `goal-${name}`;
@@ -180,7 +210,7 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
       <Input id={id} className={inputStyle} inputMode={"integer" in meta ? "numeric" : "decimal"}
         aria-invalid={invalid || undefined} aria-describedby={description ? `${id}-fx` : undefined}
         value={form[name]} onChange={(event) => update(name, event.target.value)} onBlur={() => {
-          const value = parseSimulationNumber(form[name], amount || name === "maxTrades");
+          const value = amount ? normalizeNumericInput(form[name], true) : parseSimulationNumber(form[name], name === "maxTrades");
           if (value !== undefined) setForm((current) => ({ ...current, [name]: formatTarget(value) }));
         }} />
       {description ? <span id={`${id}-fx`} className="break-words text-[10px] text-slate-400">{description}</span> : null}
@@ -314,6 +344,10 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
         </div>
 
         <div className="min-w-0 space-y-4" aria-busy={isPending || undefined}>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {applyError && <p className="text-xs text-rose-300" role="alert">{applyError}</p>}
+            <Button disabled={!canApply} onClick={applyToRoadmap}>{applying ? "Menerapkan…" : "Terapkan ke Roadmap"}</Button>
+          </div>
           {completed?.result ? <GoalResults result={completed.result} input={completed.input} currency={currency} factor={factor} /> : null}
           {!completed?.result && isPending ? <p className={`${goalCard} p-5 text-sm text-slate-400`} role="status">Menjalankan simulasi…</p> : null}
           {key && completed?.key === key && !completed.result ? <p className={`${goalCard} p-5 text-sm text-rose-300`} role="alert">Simulasi gagal. Pilih Simulasi ulang untuk mencoba lagi.</p> : null}

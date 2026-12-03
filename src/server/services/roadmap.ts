@@ -1,6 +1,7 @@
 import type { CompoundingScenario, Prisma } from "@/generated/prisma/client";
 import { ApiError } from "@/lib/api";
-import { ledgerMilestones, projectedMilestones, roadmapAmounts } from "@/lib/finance/roadmap";
+import { goalPlanSchema, simulateGoalCompounding, type GoalPlan } from "@/lib/finance/goal-compounding";
+import { ledgerMilestones, projectedGoalMilestones, projectedMilestones, roadmapAmounts } from "@/lib/finance/roadmap";
 import { D, tradingAmountToUsd, type Decimal } from "@/lib/money";
 import { audit } from "@/server/audit";
 import { prisma } from "@/server/db";
@@ -8,14 +9,30 @@ import { getDefaultProject } from "./projects";
 import { getScenario, runSimulation, savedScenarioParameters } from "./scenarios";
 import { ROADMAP_AMOUNTS } from "./users";
 
-type RoadmapProject = Pick<Awaited<ReturnType<typeof getDefaultProject>>, "id" | "initialCapital" | "targetAmount" | "milestones" | "activeScenarioId">;
-type RoadmapReader = Pick<Prisma.TransactionClient, "compoundingScenario" | "accountTransaction" | "roadmapMilestoneAchievement">;
+type RoadmapProject = Pick<Awaited<ReturnType<typeof getDefaultProject>>, "initialCapital" | "targetAmount" | "milestones">;
+type RoadmapReader = Pick<Prisma.TransactionClient, "compoundingScenario" | "roadmapGoalScenario" | "accountTransaction" | "roadmapMilestoneAchievement">;
+type RoadmapSelection = { scenarioId: string | null } | { goalScenarioId: string } | { goalPlan: GoalPlan };
 
 function projectScenario(db: RoadmapReader, userId: string, projectId: string, id: string | null) {
   return id ? db.compoundingScenario.findFirst({ where: { id, userId, projectId } }) : null;
 }
 
-function roadmapPlan(project: RoadmapProject, scenario: CompoundingScenario | null) {
+function projectGoalScenario(db: RoadmapReader, projectId: string, id: string | null) {
+  return id ? db.roadmapGoalScenario.findFirst({ where: { id, projectId } }) : null;
+}
+
+export async function getActiveRoadmapGoal(project: { id: string; activeGoalScenarioId: string | null }) {
+  const scenario = await projectGoalScenario(prisma, project.id, project.activeGoalScenarioId);
+  return goalPlanSchema.safeParse(scenario?.plan).data;
+}
+
+function roadmapPlan(project: RoadmapProject, scenario: CompoundingScenario | null, goal?: GoalPlan) {
+  if (goal) {
+    const initial = D(goal.input.capital);
+    const target = D(goal.input.target);
+    return { kind: "goal" as const, goal, target, initial, milestones: roadmapAmounts(target, ROADMAP_AMOUNTS, initial) };
+  }
+
   const parameters = scenario ? savedScenarioParameters(scenario) : {
     initialCapital: project.initialCapital.toString(),
     targetAmount: project.targetAmount.toString(),
@@ -29,7 +46,37 @@ function roadmapPlan(project: RoadmapProject, scenario: CompoundingScenario | nu
   const milestones = scenario
     ? roadmapAmounts(target, ROADMAP_AMOUNTS, initial)
     : roadmapAmounts(target, project.milestones.map((milestone) => milestone.amount.toString()));
-  return { parameters, target, initial, milestones };
+  return { kind: "cycle" as const, parameters, target, initial, milestones };
+}
+
+function roadmapProjection(plan: ReturnType<typeof roadmapPlan>) {
+  if (plan.kind === "goal") {
+    const { input, seed } = plan.goal;
+    const result = simulateGoalCompounding(input, seed);
+    return {
+      projection: {
+        kind: plan.kind,
+        input,
+        reachedCount: result.reachedCount,
+        ruinedCount: result.ruinedCount,
+        medianTrades: result.timePercentiles?.[1] ?? null,
+      },
+      estimates: projectedGoalMilestones(plan.milestones, input.capital, result)
+        .map(({ amount, trade }) => ({ amount, step: trade })),
+    };
+  }
+
+  const { result } = runSimulation(plan.parameters);
+  return {
+    projection: {
+      kind: plan.kind,
+      parameters: plan.parameters,
+      reached: result.reached,
+      cyclesCount: result.cyclesCount,
+    },
+    estimates: projectedMilestones(plan.milestones, plan.initial, result)
+      .map(({ amount, cycle }) => ({ amount, step: cycle })),
+  };
 }
 
 async function projectProgress(db: RoadmapReader, userId: string, projectId: string, amounts: Decimal[]) {
@@ -64,7 +111,7 @@ async function lockRoadmap(tx: Prisma.TransactionClient, projectId: string) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
 }
 
-export async function setActiveScenario(userId: string, scenarioId: string | null) {
+export async function setActiveRoadmapPlan(userId: string, selection: RoadmapSelection) {
   const { id: projectId } = await getDefaultProject(userId);
   return prisma.$transaction(async (tx) => {
     await lockRoadmap(tx, projectId);
@@ -73,14 +120,43 @@ export async function setActiveScenario(userId: string, scenarioId: string | nul
       include: { milestones: true },
     });
     if (!project) throw new ApiError(404, "Project tidak ditemukan");
+    const scenarioId = "scenarioId" in selection ? selection.scenarioId : null;
     const scenario = await projectScenario(tx, userId, projectId, scenarioId);
     if (scenarioId && !scenario) throw new ApiError(404, "Skenario tidak ditemukan");
-    if (project.activeScenarioId !== scenarioId) {
-      const outgoing = await projectScenario(tx, userId, projectId, project.activeScenarioId);
-      await projectProgress(tx, userId, projectId, roadmapPlan(project, outgoing).milestones);
-      await tx.project.update({ where: { id: projectId }, data: { activeScenarioId: scenarioId } });
+
+    let goalScenarioId: string | null = null;
+    if ("goalScenarioId" in selection) {
+      const selected = await projectGoalScenario(tx, projectId, selection.goalScenarioId);
+      if (!selected || !goalPlanSchema.safeParse(selected.plan).success) throw new ApiError(404, "Skenario tidak ditemukan");
+      goalScenarioId = selected.id;
+    } else if ("goalPlan" in selection) {
+      const plan = selection.goalPlan;
+      const existing = await tx.roadmapGoalScenario.findFirst({
+        where: { projectId, plan: { equals: plan } },
+        select: { id: true },
+      });
+      const saved = existing ?? await tx.roadmapGoalScenario.create({
+        data: { projectId, plan, firstAppliedAt: new Date() },
+        select: { id: true },
+      });
+      goalScenarioId = saved.id;
     }
-    return { activeScenarioId: scenarioId };
+
+    if (project.activeGoalScenarioId !== goalScenarioId || project.activeScenarioId !== scenarioId) {
+      const [outgoing, outgoingGoal] = await Promise.all([
+        projectScenario(tx, userId, projectId, project.activeScenarioId),
+        projectGoalScenario(tx, projectId, project.activeGoalScenarioId),
+      ]);
+      const outgoingPlan = roadmapPlan(project, outgoing, goalPlanSchema.safeParse(outgoingGoal?.plan).data);
+      await projectProgress(tx, userId, projectId, outgoingPlan.milestones);
+      await tx.project.update({
+        where: { id: projectId },
+        data: { activeScenarioId: scenarioId, activeGoalScenarioId: goalScenarioId },
+      });
+    }
+    return goalScenarioId
+      ? { activeScenarioId: null, activeGoalPlan: true, activeGoalScenarioId: goalScenarioId }
+      : { activeScenarioId: scenarioId };
   });
 }
 
@@ -102,30 +178,41 @@ export async function deleteScenario(userId: string, id: string, req?: Request) 
 
 export async function getRoadmap(userId: string) {
   const project = await getDefaultProject(userId);
-  const [scenario, options] = await Promise.all([
+  const [scenario, options, savedGoals] = await Promise.all([
     projectScenario(prisma, userId, project.id, project.activeScenarioId),
     prisma.compoundingScenario.findMany({
       where: { userId, projectId: project.id },
       select: { id: true, name: true },
       orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
     }),
+    prisma.roadmapGoalScenario.findMany({
+      where: { projectId: project.id },
+      select: { id: true, plan: true, firstAppliedAt: true },
+      orderBy: [{ firstAppliedAt: { sort: "desc", nulls: "last" } }, { id: "desc" }],
+    }),
   ]);
-  const plan = roadmapPlan(project, scenario);
+  const goals = savedGoals.flatMap(({ id, plan, firstAppliedAt }) => {
+    const parsed = goalPlanSchema.safeParse(plan);
+    return parsed.success ? [{ id, plan: parsed.data, firstAppliedAt }] : [];
+  });
+  const activeGoal = goals.find(({ id }) => id === project.activeGoalScenarioId);
+  const plan = roadmapPlan(project, scenario, activeGoal?.plan);
   const { balance, achieved } = await projectProgress(prisma, userId, project.id, plan.milestones);
   for (const milestone of project.milestones) {
     const key = milestone.amount.toString();
     if (milestone.achievedAt && !achieved.has(key)) achieved.set(key, milestone.achievedAt);
   }
-  const { result } = runSimulation(plan.parameters);
-  const milestones = projectedMilestones(plan.milestones, plan.initial, result)
+  const { projection, estimates } = roadmapProjection(plan);
+  const milestones = estimates
     .map((milestone) => ({ ...milestone, achievedAt: achieved.get(milestone.amount.toString()) ?? null }));
   return {
     scenario: scenario && { id: scenario.id, name: scenario.name },
     options,
-    parameters: plan.parameters,
+    activeGoalScenarioId: activeGoal?.id ?? null,
+    goalScenarios: goals.map(({ id, plan, firstAppliedAt }) => ({ id, target: plan.input.target, firstAppliedAt })),
     target: plan.target,
     initial: plan.initial,
-    projection: { reached: result.reached, cyclesCount: result.cyclesCount },
+    projection,
     balance,
     milestones,
     history: [...achieved].map(([amount, achievedAt]) => ({ amount: D(amount), achievedAt }))

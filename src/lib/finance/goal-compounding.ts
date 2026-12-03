@@ -40,6 +40,12 @@ export const goalSchema = z.object({
 export type GoalInput = z.infer<typeof goalSchema>;
 export type GoalOptions = Omit<GoalInput, keyof GoalNumbers>;
 
+export const goalPlanSchema = z.object({
+  input: goalSchema,
+  seed: z.int().min(0).max(0xffffffff),
+});
+export type GoalPlan = z.infer<typeof goalPlanSchema>;
+
 const challenge: GoalInput = {
   capital: 200, target: 100_000, tradesPerDay: 3, maxTrades: 3000, risk: 2.5, rewardRisk: 2, winRate: 55,
   market: "FOREX", withdrawalSchedule: "MONTHLY", withdrawalType: "PERCENT", withdrawalRate: 25,

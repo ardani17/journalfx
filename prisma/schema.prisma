@@ -67,6 +67,8 @@ model Project {
   targetAmount   Decimal  @db.Decimal(18, 2) @default(1000000)
   activeScenarioId String? @unique
   activeScenario CompoundingScenario? @relation("ActiveScenario", fields: [activeScenarioId], references: [id], onDelete: SetNull)
+  activeGoalScenarioId String? @unique
+  activeGoalScenario RoadmapGoalScenario? @relation("ActiveRoadmapGoalScenario", fields: [activeGoalScenarioId], references: [id], onDelete: SetNull)
   startDate      DateTime?
   targetDate     DateTime?
   isDefault      Boolean  @default(true)
@@ -76,6 +78,7 @@ model Project {
 
   accounts   TradingAccount[]
   scenarios  CompoundingScenario[]
+  goalScenarios RoadmapGoalScenario[]
   milestones Milestone[]
   roadmapAchievements RoadmapMilestoneAchievement[]
   withdrawals Withdrawal[]
@@ -373,6 +376,17 @@ model CompoundingScenario {
   @@index([userId, projectId])
 }
 
+model RoadmapGoalScenario {
+  id             String   @id @default(cuid())
+  projectId      String
+  project        Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  activeFor      Project? @relation("ActiveRoadmapGoalScenario")
+  plan           Json
+  firstAppliedAt DateTime?
+
+  @@index([projectId, firstAppliedAt])
+}
+
 model Milestone {
   id            String    @id @default(cuid())
   projectId     String
@@ -389,9 +403,9 @@ model Milestone {
 model RoadmapMilestoneAchievement {
   projectId    String
   project      Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  amount       Decimal  @db.Decimal(18, 2)
+  amount       Decimal  @db.Decimal(36, 18)
   achievedAt   DateTime
-  balanceAtHit Decimal  @db.Decimal(18, 2)
+  balanceAtHit Decimal  @db.Decimal(36, 18)
 
   @@id([projectId, amount])
 }

@@ -4,7 +4,10 @@ import { expect, test } from "@playwright/test";
 import { createPrismaClient } from "../prisma/client";
 import { SESSION_COOKIE, signSession } from "../src/lib/session";
 import { describeProjection } from "../src/lib/finance/compounding";
-import { zonedPeriod } from "../src/lib/dates";
+import { goalPathCount, simulateGoalCompounding, type GoalPlan } from "../src/lib/finance/goal-compounding";
+import { formatGoalDuration } from "../src/lib/finance/goal-duration";
+import { fmtNum, fmtUSD } from "../src/lib/money";
+import { fmtDateTimeID, zonedPeriod } from "../src/lib/dates";
 import { monteCarloEquityStorageKey } from "../src/lib/finance/trading-capital";
 
 const prisma = createPrismaClient();
@@ -229,6 +232,134 @@ for (const viewport of [
         await page.goto("/simulator?scenarioId=" + saved.id + "#rencana-tersimpan");
         await expect(page).toHaveURL(/\/simulator#monte-carlo$/);
         await expect(heading).toBeVisible();
+      } finally {
+        await prisma.user.deleteMany({ where: { id: { in: [owner.id, other.id] } } });
+      }
+    });
+
+    test("keeps saved Monte Carlo scenarios selectable after switching", async ({ page, baseURL }) => {
+      const { owner, other, project, saved, elsewhere, foreign } = await planningFixture();
+      try {
+        await page.setViewportSize({ width: viewport.width, height: viewport.height });
+        await page.context().addCookies([{
+          url: baseURL!, name: SESSION_COOKIE, httpOnly: true,
+          value: await signSession({ sub: owner.id, email: owner.email, name: owner.name }),
+        }]);
+        await page.goto("/roadmap");
+        await page.getByRole("link", { name: "Buka Simulasi Compounding", exact: true }).click();
+        const apply = page.getByRole("button", { name: "Terapkan ke Roadmap" });
+        await page.getByRole("button", { name: "IDR (Rp)", exact: true }).click();
+        const rate = page.getByLabel("Kurs 1 USD ke IDR", { exact: true });
+        await rate.fill("20.000");
+        await rate.press("Tab");
+        const target = page.getByLabel("Target saldo (IDR)", { exact: true });
+        await target.fill("");
+        await expect(apply).toBeDisabled();
+        await target.fill("11.005.100");
+        await page.getByLabel("Risiko per trade (%)", { exact: true }).fill("9");
+        await expect(apply).toBeEnabled();
+        const readProject = () => prisma.project.findUniqueOrThrow({ where: { id: project.id } });
+        const readActive = () => prisma.project.findUniqueOrThrow({
+          where: { id: project.id }, include: { activeGoalScenario: true },
+        }).then(({ activeGoalScenario }) => activeGoalScenario);
+        expect((await readProject()).activeGoalScenarioId).toBeNull();
+
+        await page.route("**/api/roadmap", (route) => route.fulfill({
+          status: 500, json: { ok: false, error: "Gagal menyimpan rencana uji" },
+        }));
+        await apply.click();
+        await expect(page.getByRole("alert").filter({ hasText: "Gagal menyimpan rencana uji" })).toBeVisible();
+        await expect(target).toHaveValue("11.005.100");
+        await page.unroute("**/api/roadmap");
+
+        const request = page.waitForRequest((candidate) => candidate.url().endsWith("/api/roadmap") && candidate.method() === "PATCH");
+        await apply.click();
+        const { goalPlan } = (await request).postDataJSON() as { goalPlan: GoalPlan };
+        const { input, seed } = goalPlan;
+        expect(input.target).toBe(550.255);
+        expect(input.risk).toBe(9);
+        await expect(page).toHaveURL(/\/roadmap$/);
+        const first = (await readActive())!;
+        expect(first.plan).toEqual(goalPlan);
+        expect(first.firstAppliedAt).toBeInstanceOf(Date);
+        expect((await page.request.patch("/api/roadmap", { data: { goalPlan: { input, seed: -1 } } })).status()).toBe(400);
+        expect((await readProject()).activeGoalScenarioId).toBe(first.id);
+        for (const { projectId } of [elsewhere, foreign]) {
+          const privateGoal = await prisma.roadmapGoalScenario.create({ data: { projectId, plan: goalPlan } });
+          const denied = await page.request.patch("/api/roadmap", { data: { goalScenarioId: privateGoal.id } });
+          expect(denied.status()).toBe(404);
+        }
+
+        const select = page.getByLabel("Skenario Compounding");
+        const choose = page.getByRole("button", { name: "Terapkan", exact: true });
+        const simulator = page.getByRole("link", { name: "Buka Simulasi Compounding", exact: true });
+        const label = `Target ${fmtUSD(input.target)} · ${fmtDateTimeID(first.firstAppliedAt!, owner.timezone)}`;
+        const activeLabel = page.getByText(label, { exact: true }).filter({ visible: true });
+        const result = simulateGoalCompounding(input, seed);
+        const chance = `${fmtNum(100 * result.reachedCount / goalPathCount, 1)}%`;
+        const details = page.getByRole("heading", { name: "Estimasi Proyek" }).locator("../..");
+        const milestones = page.getByRole("table", { name: "Tonggak Pencapaian" });
+        const last = milestones.getByRole("row").last();
+        const mainEstimate = result.main.status === "target"
+          ? `${fmtNum(result.main.trade, 0)} trade · ${formatGoalDuration(result.main.trade, input)}`
+          : "Belum tercapai di jalur utama";
+        const projectedChance = details.getByText(`${chance} · ${result.reachedCount}/${goalPathCount} jalur`, { exact: true });
+        await expect(projectedChance).toBeVisible();
+        await expect(activeLabel).toBeVisible();
+        await page.reload();
+        await expect(projectedChance).toBeVisible();
+        await expect(select).toHaveValue(`goal:${first.id}`);
+        await expect(last).toContainText(mainEstimate);
+        await expect(last).toContainText("2 Jan 2025");
+        await expect(page.getByText(`$350,00 / ${fmtUSD(input.target)}`, { exact: true })).toBeVisible();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+
+        await simulator.click();
+        const targetUsd = page.getByLabel("Target saldo (USD)", { exact: true });
+        await expect(targetUsd).toHaveValue("550,255");
+        const success = page.getByText("Peluang sukses", { exact: true }).locator("../..");
+        await expect(success.getByText(chance, { exact: true })).toBeVisible();
+        await expect(page.getByText(`Saldo akhir ${fmtUSD(result.main.balance)}`, { exact: false })).toBeVisible();
+        await page.getByRole("button", { name: "Simulasi ulang" }).click();
+        await targetUsd.fill("725");
+        await expect(apply).toBeEnabled();
+        expect(await readActive()).toEqual(first);
+        await apply.click();
+        await expect(page).toHaveURL(/\/roadmap$/);
+        const second = (await readActive())!;
+        expect(second.id).not.toBe(first.id);
+        expect(second.plan).toMatchObject({ input: { target: 725 } });
+        const goalOptions = select.locator('optgroup[label="Simulasi Monte Carlo"] option');
+        await expect(goalOptions).toHaveCount(2);
+        await expect(goalOptions.first()).toHaveAttribute("value", `goal:${second.id}`);
+        await expect(goalOptions.last()).toHaveText(label);
+
+        await select.selectOption("");
+        await choose.click();
+        await expect(page.getByText("Pengaturan project", { exact: true })).toBeVisible();
+        await expect(goalOptions).toHaveCount(2);
+        await select.selectOption(saved.id);
+        await choose.click();
+        await expect(page.getByText(saved.name, { exact: true }).filter({ visible: true })).toBeVisible();
+        await expect(page.getByRole("table", { name: "Riwayat Pencapaian" }).getByRole("row", { name: /550,26/ })).toContainText("2 Jan 2025");
+        const updated = await readProject();
+        expect(updated.activeScenarioId).toBe(saved.id);
+        expect(updated.activeGoalScenarioId).toBeNull();
+        await select.selectOption(`goal:${first.id}`);
+        await choose.click();
+        await expect(activeLabel).toBeVisible();
+        await expect(projectedChance).toBeVisible();
+        await expect(last).toContainText(mainEstimate);
+
+        const reapplied = await page.request.patch("/api/roadmap", { data: { goalPlan } });
+        expect(reapplied.ok()).toBe(true);
+        expect((await reapplied.json()).data.activeGoalScenarioId).toBe(first.id);
+        expect(await readActive()).toEqual(first);
+        expect(await prisma.roadmapGoalScenario.count({ where: { projectId: project.id } })).toBe(2);
+        const hit = await prisma.roadmapMilestoneAchievement.findUniqueOrThrow({
+          where: { projectId_amount: { projectId: project.id, amount: input.target } },
+        });
+        expect(hit.amount.toString()).toBe("550.255");
       } finally {
         await prisma.user.deleteMany({ where: { id: { in: [owner.id, other.id] } } });
       }

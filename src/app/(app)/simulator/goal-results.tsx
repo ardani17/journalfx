@@ -2,7 +2,8 @@
 
 import { Activity, ChartArea, Clock, Hourglass, Sparkles, TriangleAlert, Trophy, Wallet, type LucideIcon } from "lucide-react";
 import { Area, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { goalCalendar, goalPathCount, goalRuinFloor, type GoalInput, type GoalResult } from "@/lib/finance/goal-compounding";
+import { goalPathCount, goalRuinFloor, type GoalInput, type GoalResult } from "@/lib/finance/goal-compounding";
+import { formatGoalDuration } from "@/lib/finance/goal-duration";
 import { fmtIDR, fmtNum, fmtUSD } from "@/lib/money";
 import { GoalHistory } from "./goal-history";
 
@@ -28,11 +29,7 @@ export function GoalResults({ result, input, currency, factor }: {
   const shortMoney = (value: number) => (currency === "IDR" ? "Rp " : "$") + compact.format(value * factor);
   const pct = (value: number, decimals = 1) => `${fmtNum(value, decimals)}%`;
   const { main, reachedCount, ruinedCount, timePercentiles, chart } = result;
-  const duration = (trades: number) => {
-    const days = trades / input.tradesPerDay;
-    const months = days / goalCalendar[input.market].month;
-    return months >= 1 ? `${fmtNum(months, 1)} bln` : `${fmtNum(Math.ceil(days), 0)} hari trading`;
-  };
+  const duration = (trades: number) => formatGoalDuration(trades, input);
   const tradeLabel = (trades: number) => `${fmtNum(trades, 0)} trade`;
   const status = {
     target: { icon: Trophy, tone: tones.green, title: main.trade === 0 ? `Target ${money(input.target)} sudah tercapai sejak awal` : `Target ${money(input.target)} tercapai pada trade #${fmtNum(main.trade, 0)}` },

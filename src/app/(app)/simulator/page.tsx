@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { requireUser } from "@/server/auth";
 import { getJisdorQuote } from "@/server/services/jisdor";
 import { getDefaultProject } from "@/server/services/projects";
+import { getActiveRoadmapGoal } from "@/server/services/roadmap";
 import { PageShell } from "@/components/ui/page-header";
 import { defaultGoalInput } from "@/lib/finance/goal-compounding";
 import { GoalPanel } from "./goal-panel";
@@ -23,10 +24,11 @@ export default async function SimulatorPage({ searchParams }: {
     getJisdorQuote(),
   ]);
 
-  const initial = defaultGoalInput(project.initialCapital.toString(), project.targetAmount.toString());
+  const active = await getActiveRoadmapGoal(project);
+  const initial = active?.input ?? defaultGoalInput(project.initialCapital.toString(), project.targetAmount.toString());
   return (
     <PageShell>
-      <GoalPanel initial={initial} initialSeed={randomInt(2 ** 32)} userId={user.id} quote={quote} title={title} />
+      <GoalPanel initial={initial} initialSeed={active?.seed ?? randomInt(2 ** 32)} userId={user.id} quote={quote} title={title} />
     </PageShell>
   );
 }

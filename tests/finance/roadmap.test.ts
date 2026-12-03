@@ -1,9 +1,25 @@
 import { describe, expect, it } from "vitest";
 import { describeProjection, simulate } from "@/lib/finance/compounding";
-import { ledgerMilestones, projectedMilestones, roadmapAmounts } from "@/lib/finance/roadmap";
+import { goalPresets, simulateGoalCompounding } from "@/lib/finance/goal-compounding";
+import { labelGoalScenarios, ledgerMilestones, projectedGoalMilestones, projectedMilestones, roadmapAmounts } from "@/lib/finance/roadmap";
 import { D } from "@/lib/money";
 
 describe("roadmap", () => {
+  it("labels saved goals in the user's timezone and distinguishes identical labels", () => {
+    const firstAppliedAt = new Date("2026-12-02T18:15:00Z");
+    const target = 50_000;
+    const labels = labelGoalScenarios([
+      { id: "second", target, firstAppliedAt: new Date("2026-12-02T18:15:30Z") },
+      { id: "first", target, firstAppliedAt },
+      { id: "migrated", target, firstAppliedAt: null },
+    ], "Asia/Jakarta");
+    expect(labels).toEqual([
+      { id: "second", name: "Target $50.000,00 · 3 Des 2026, 01.15 · #2" },
+      { id: "first", name: "Target $50.000,00 · 3 Des 2026, 01.15" },
+      { id: "migrated", name: "Target $50.000,00 · Tanggal penerapan tidak tercatat" },
+    ]);
+  });
+
   it("caps the nominal thresholds at the exact target and retains the target when already covered", () => {
     const thresholds = [200, 500, 1_000, 2_500];
     expect(roadmapAmounts(D("750.25"), thresholds, D(200)).map(String)).toEqual(["500", "750.25"]);
@@ -19,6 +35,17 @@ describe("roadmap", () => {
     expect(milestones.map(({ cycle }) => cycle)).toEqual([0, 1, null]);
     expect(describeProjection(result, "MONTHLY")).toBe("Target belum tercapai dalam 2 bulan");
     expect(describeProjection({ reached: true, cyclesCount: 0 }, "MONTHLY")).toBe("Target sudah tercapai sejak awal");
+  });
+
+  it("estimates goal milestones from the first trade closing after withdrawal", () => {
+    const result = simulateGoalCompounding({
+      ...goalPresets[0].input,
+      capital: 100, target: 130, maxTrades: 2, tradesPerDay: 1,
+      risk: 20, rewardRisk: 1, winRate: 100, feeRate: 0,
+      withdrawalSchedule: "DAILY", withdrawalRate: 50, withdrawalFloor: 0,
+    }, 17);
+    const milestones = projectedGoalMilestones([100, 110, 121, 125].map(D), 100, result);
+    expect(milestones.map(({ trade }) => trade)).toEqual([0, 1, 2, null]);
   });
 
   it("records first ledger crossings even if the balance later drops", () => {
