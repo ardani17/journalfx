@@ -2,13 +2,25 @@ import { expect, it } from "vitest";
 import { formatTarget, parseSimulationNumber } from "@/app/(app)/simulator/simulator-input";
 import { runSimulationSchema } from "@/lib/validation/planning";
 import { parseIdrInput } from "@/lib/number-input";
+import { fmtIDRExact } from "@/lib/money";
+import { categoryUpdateSchema, debtTermsSchema, financialTxSchema } from "@/lib/validation/finance";
 
-it("parses rupiah amounts without silently rounding or dropping decimal separators", () => {
-  expect(parseIdrInput("125.50")).toBe(125.5);
-  expect(parseIdrInput("1.250,50")).toBe(1250.5);
-  expect(parseIdrInput("1250000")).toBe(1250000);
+it("preserves rupiah cents from entry through API validation and display", () => {
+  expect(parseIdrInput("125.50")).toBe("125.50");
+  expect(parseIdrInput("1.250,50")).toBe("1250.50");
+  expect(parseIdrInput("1250000")).toBe("1250000");
   expect(parseIdrInput("1.0000")).toBeNull();
-  expect(parseIdrInput("99999999999999,99")).toBeNull();
+  const amount = parseIdrInput("80.000.000.000.000,01");
+  expect(financialTxSchema.parse({ kind: "EXPENSE", amount }).amount).toBe("80000000000000.01");
+  expect(fmtIDRExact(amount)).toBe("Rp80.000.000.000.000,01");
+  expect(fmtIDRExact("-125.50")).toBe("−Rp125,50");
+  for (const plannedAmount of [null, "", " ", true, "90071992547409.92"]) {
+    expect(categoryUpdateSchema.safeParse({ id: "category", name: "Test", plannedAmount }).success).toBe(false);
+  }
+  expect(categoryUpdateSchema.parse({ id: "category", name: "Test", plannedAmount: 0 }).plannedAmount).toBe("0");
+  const terms = { repaymentMode: "recurring", installmentFreq: "monthly", interestRate: null };
+  expect(debtTermsSchema.safeParse({ ...terms, dueDay: true }).success).toBe(false);
+  expect(debtTermsSchema.parse({ ...terms, dueDay: null }).dueDay).toBeNull();
 });
 
 it("formats and recovers Indonesian targets without interpreting blanks as zero", () => {

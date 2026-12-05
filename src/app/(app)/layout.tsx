@@ -33,7 +33,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <UnreadProvider count={unread}>
         <div className="min-h-screen bg-bg">
           <Sidebar progressPct={progressPct} progressLabel={`${progressLabel}%`} />
-          <div className="flex min-h-screen min-w-0 flex-col overflow-x-clip lg:pl-[clamp(220px,21vw,300px)]">
+          <div className="flex min-h-screen min-w-0 flex-col lg:pl-[clamp(220px,21vw,300px)]">
             <Header
               user={{ name: user.name, email: user.email }}
               dateLabel={dateLabel}

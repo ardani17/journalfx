@@ -5,7 +5,7 @@ import { ApiError } from "@/lib/api";
 import { audit } from "@/server/audit";
 import { D, Decimal, tradingAmountToUsd } from "@/lib/money";
 import { disciplineScore, type DisciplineResult } from "@/lib/finance/discipline";
-import { debtDateKey, debtSchedule, scheduledDebtDate } from "@/lib/finance/debt";
+import { debtDateKey, debtSchedule, nextMonthlyDebtDate, scheduledDebtDate } from "@/lib/finance/debt";
 import { coreMetrics, realizedTradingRows, type DailyTradeBreakdown } from "./analytics";
 import { computeBalance } from "./ledger";
 import { getRecommendation } from "./withdrawals";
@@ -328,10 +328,12 @@ export async function refreshNotifications(userId: string) {
   const reminderEnd = addUTCDays(localToday, 3).toISOString().slice(0, 10);
   for (const d of debts) {
     const schedule = debtSchedule(d);
-    if (schedule === "one_time" || schedule === "yearly") {
-      const dueDate = scheduledDebtDate(schedule, debtDateKey(d.dueDate), todayKey);
+    if (schedule === "monthly" || schedule === "one_time" || schedule === "yearly") {
+      const dueDate = schedule === "monthly"
+        ? nextMonthlyDebtDate(d.dueDay, todayKey)
+        : scheduledDebtDate(schedule, debtDateKey(d.dueDate), todayKey);
       if (dueDate && dueDate >= todayKey && dueDate <= reminderEnd) {
-        const label = schedule === "yearly" ? "Cicilan" : "Pelunasan";
+        const label = schedule === "one_time" ? "Pelunasan" : "Cicilan";
         datedDebtNotes.push({
           id: `debt-due:${d.id}:${dueDate}`,
           userId,
@@ -343,8 +345,8 @@ export async function refreshNotifications(userId: string) {
       }
       continue;
     }
-    if (schedule === "flexible") continue;
-    if (d.dueDay && (schedule === "monthly" || d.installmentAmount)) {
+    // Legacy weekly debts may still have a day of month and an installment amount.
+    if (schedule === "weekly" && d.dueDay && d.installmentAmount) {
       const dayOfMonth = localToday.getUTCDate();
       const dueIn = d.dueDay - dayOfMonth;
       if (dueIn >= 0 && dueIn <= 3) {

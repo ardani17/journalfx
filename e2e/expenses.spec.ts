@@ -16,7 +16,7 @@ test("expenses page fits mobile viewports without overflow and supports full cat
       googleSubject: `expenses-owner-${fixture}`,
       email: `expenses-${fixture}@example.test`,
       name: "Pemilik Uji",
-      timezone: "Asia/Jakarta",
+      timezone: "America/Los_Angeles",
     },
   });
 
@@ -70,7 +70,9 @@ test("expenses page fits mobile viewports without overflow and supports full cat
     await expect(page.getByRole("link", { name: "Kelola alokasi laba →" })).toHaveAttribute("href", "/finance/allocation");
     await expect(page.getByRole("button", { name: /Catat Pengeluaran\/Pemasukan/i })).toHaveCount(0);
     await expect(page.getByRole("link", { name: "Catat di Arus Kas" })).toHaveAttribute("href", "/finance/cashflow?catat=pengeluaran");
-    await expect(page.getByRole("group", { name: "Kebutuhan Dapur" })).toBeVisible();
+    const budgetTable = page.getByRole("table", { name: "Rincian Kebutuhan Bulanan" });
+    await expect(budgetTable.getByRole("columnheader", { name: "Terencana" })).toHaveCount(1);
+    await expect(budgetTable.getByRole("rowheader", { name: "Kebutuhan Dapur" })).toBeVisible();
     await expect(page.getByText("Langganan Dihapus")).toHaveCount(0);
 
     const checkNoHorizontalOverflow = async (width: number) => {
@@ -97,27 +99,28 @@ test("expenses page fits mobile viewports without overflow and supports full cat
     // Back to 390x844 for mobile interaction lifecycle
     await page.setViewportSize({ width: 390, height: 844 });
 
-    // 3. Add a new category with raw digits -> formats on blur without changing the amount
+    // 3. Add a category with a fractional amount too large to round-trip through a JS number
     await page.getByRole("button", { name: "Tambah Kategori" }).click();
     const addDialog = page.getByRole("dialog", { name: "Tambah Kategori Kebutuhan" });
     await addDialog.getByLabel("Nama Kategori").fill("Listrik & Internet");
     const categoryAmount = addDialog.getByLabel("Nominal Bulanan (IDR)");
-    await categoryAmount.pressSequentially("1500000");
+    await categoryAmount.pressSequentially("80000000000000.01");
     await categoryAmount.press("Tab");
-    await expect(categoryAmount).toHaveValue("1.500.000");
+    await expect(categoryAmount).toHaveValue("80.000.000.000.000,01");
     await addDialog.getByRole("button", { name: "Simpan" }).click();
-    await expect(page.getByRole("group", { name: "Listrik & Internet" })).toBeVisible();
+    await expect(budgetTable.getByRole("row").filter({ hasText: "Listrik & Internet" })).toContainText("Rp80.000.000.000.000,01");
+    await checkNoHorizontalOverflow(390);
 
     // 4. Edit existing category
     await page.getByRole("button", { name: "Edit Listrik & Internet" }).click();
     const editDialog = page.getByRole("dialog", { name: "Edit Kategori Kebutuhan" });
-    await expect(editDialog.getByLabel("Nominal Bulanan (IDR)")).toHaveValue("1.500.000");
+    await expect(editDialog.getByLabel("Nominal Bulanan (IDR)")).toHaveValue("80.000.000.000.000,01");
     await editDialog.getByLabel("Nama Kategori").fill("Listrik, Air & Internet");
     await editDialog.getByLabel("Nominal Bulanan (IDR)").fill("2000000");
     await editDialog.getByLabel("Nominal Bulanan (IDR)").press("Tab");
     await expect(editDialog.getByLabel("Nominal Bulanan (IDR)")).toHaveValue("2.000.000");
     await editDialog.getByRole("button", { name: "Simpan" }).click();
-    await expect(page.getByRole("group", { name: "Listrik, Air & Internet" })).toBeVisible();
+    await expect(budgetTable.getByRole("rowheader", { name: "Listrik, Air & Internet" })).toBeVisible();
 
     // 5. Record categorized & uncategorized expense via Arus Kas shortcut (single input source)
     await page.getByRole("link", { name: "Catat di Arus Kas" }).click();
@@ -129,18 +132,33 @@ test("expenses page fits mobile viewports without overflow and supports full cat
     await txDialog.getByLabel("Jenis").selectOption("EXPENSE");
     await expect(txDialog.getByLabel("Kategori Kebutuhan Bulanan")).toBeVisible();
     const txAmount = txDialog.getByLabel("Jumlah (IDR)");
-    await txAmount.fill("125.50");
-    await expect(txAmount).toHaveValue("125.50");
+    await txAmount.fill("1250000.01");
     await txAmount.press("Tab");
-    await expect(txAmount).toHaveValue("125,5");
-    await txAmount.fill("");
-    await txAmount.pressSequentially("1250000");
-    await txAmount.press("Tab");
-    await expect(txAmount).toHaveValue("1.250.000");
+    await expect(txAmount).toHaveValue("1.250.000,01");
     await txDialog.getByLabel("Kategori Kebutuhan Bulanan").selectOption({ label: "Kebutuhan Dapur" });
     await txDialog.getByLabel("Keterangan").fill("Belanja bulanan");
-    await txDialog.getByRole("button", { name: "Simpan" }).click();
+    const saveTx = txDialog.getByRole("button", { name: "Simpan" });
+    let releaseRequest!: () => void;
+    const release = new Promise<void>((resolve) => { releaseRequest = resolve; });
+    await page.route("**/api/finance/transactions", async (route) => {
+      await release;
+      await route.continue();
+    }, { times: 1 });
+    try {
+      await saveTx.click();
+      await expect(txDialog.getByRole("button", { name: "Batal" })).toBeDisabled();
+      await expect(txDialog.getByRole("button", { name: "Tutup" })).toBeDisabled();
+      await page.keyboard.press("Escape");
+      await expect(txDialog).toBeVisible();
+    } finally {
+      releaseRequest();
+    }
     await expect(txDialog).toBeHidden();
+    const txRow = page.getByRole("row").filter({ hasText: "Belanja bulanan" });
+    await expect(txRow).toContainText("−Rp1.250.000,01");
+    const saved = await prisma.financialTransaction.findFirstOrThrow({ where: { userId: owner.id, description: "Belanja bulanan" } });
+    const localTime = new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short", timeZone: owner.timezone });
+    await expect(txRow.getByRole("cell", { name: localTime.format(saved.occurredAt) })).toBeVisible();
 
     await page.getByRole("button", { name: "Catat Transaksi" }).click();
     await txDialog.getByLabel("Jumlah (IDR)").fill("250000");
@@ -150,8 +168,8 @@ test("expenses page fits mobile viewports without overflow and supports full cat
 
     await page.getByRole("navigation", { name: "Tab keuangan" }).getByRole("link", { name: "Kebutuhan Bulanan" }).click();
     await page.waitForURL("**/expenses");
-    await expect(page.getByRole("group", { name: "Pengeluaran tanpa kategori" })).toContainText("Rp250.000");
-    await expect(page.getByText("Terpakai Rp1.500.000")).toBeVisible();
+    await expect(budgetTable.getByRole("row").filter({ hasText: "Tanpa kategori / kategori nonaktif" })).toContainText("Rp250.000");
+    await expect(page.getByText("Terpakai Rp1.500.000,01")).toBeVisible();
     await checkNoHorizontalOverflow(390);
     await page.screenshot({ path: shot("expenses-mobile-390-populated.png"), fullPage: true });
 
@@ -160,11 +178,11 @@ test("expenses page fits mobile viewports without overflow and supports full cat
     const deleteDialog = page.getByRole("dialog", { name: "Hapus Kategori Kebutuhan" });
     await expect(deleteDialog).toContainText("Listrik, Air & Internet");
     await deleteDialog.getByRole("button", { name: "Batal" }).click();
-    await expect(page.getByRole("group", { name: "Listrik, Air & Internet" })).toBeVisible();
+    await expect(budgetTable.getByRole("rowheader", { name: "Listrik, Air & Internet" })).toBeVisible();
 
     await page.getByRole("button", { name: "Hapus Listrik, Air & Internet" }).click();
     await deleteDialog.getByRole("button", { name: "Hapus Kategori" }).click();
-    await expect(page.getByRole("group", { name: "Listrik, Air & Internet" })).toHaveCount(0);
+    await expect(budgetTable.getByRole("rowheader", { name: "Listrik, Air & Internet" })).toHaveCount(0);
 
     // 7. Desktop 1440x900 check
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -174,7 +192,10 @@ test("expenses page fits mobile viewports without overflow and supports full cat
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
   } finally {
-    await prisma.exchangeRate.deleteMany({ where: { id: rateId } });
-    await prisma.user.deleteMany({ where: { id: owner.id } });
+    await prisma.$transaction([
+      prisma.exchangeRate.deleteMany({ where: { id: rateId } }),
+      prisma.auditLog.deleteMany({ where: { userId: owner.id } }),
+      prisma.user.deleteMany({ where: { id: owner.id } }),
+    ]);
   }
 });

@@ -7,7 +7,7 @@ import { D, Decimal, tradingAmountToUsd, usdToTradingAmount } from "@/lib/money"
 import { monthlyToWeekly, needsCapForWindow, wdRecommendation } from "@/lib/finance/withdrawal";
 import { DEBT_PERIODS_PER_YEAR, debtSchedule, isRecurringDebt } from "@/lib/finance/debt";
 import { attributedLedger, computeBalance } from "./ledger";
-import { effectiveFinancialTransactions } from "./finance";
+import { effectiveFinancialTransactions, findMonthlyBudget } from "./finance";
 import { zonedPeriod } from "@/lib/dates";
 import type { WdRecommendation } from "@/lib/finance/withdrawal";
 import { convertUsdIdr, type JisdorQuote } from "@/lib/finance/exchange";
@@ -119,10 +119,9 @@ export async function getRecommendation(userId: string, quote?: JisdorQuote | nu
   }
   const periodTaken = pendingUsd.plus(completedThisWeekUsd);
   const balances = await computeBalance(userId, undefined, undefined, db);
-  const { start: mStart, end: mEnd } = zonedPeriod("MONTHLY", now, timezone);
-  const budget = await db.budget.findFirst({
-    where: { userId, periodStart: mStart, periodEnd: mEnd, isActive: true }, include: { categories: true },
-  });
+  const month = zonedPeriod("MONTHLY", now, timezone);
+  const { start: mStart, end: mEnd } = month;
+  const budget = await findMonthlyBudget(userId, month, db);
   const planned = budget
     ? budget.categories.filter((c) => c.isActive).reduce((sum, c) => sum.plus(c.plannedAmount), D(0))
     : D(rule.needsTargetIdr);

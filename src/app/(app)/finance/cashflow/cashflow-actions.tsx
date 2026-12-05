@@ -6,6 +6,7 @@ import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/misc";
 import { Field, Input, Select } from "@/components/ui/field";
+import { D } from "@/lib/money";
 import { formatLocalizedNumber, parseIdrInput } from "@/lib/number-input";
 
 interface CategoryOption {
@@ -46,8 +47,9 @@ export function CashflowActions({
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (loading) return;
     const parsedAmount = parseIdrInput(amount);
-    if (parsedAmount === null || parsedAmount <= 0) {
+    if (parsedAmount === null || D(parsedAmount).lte(0)) {
       setError("Masukkan jumlah IDR lebih dari 0");
       return;
     }
@@ -83,10 +85,10 @@ export function CashflowActions({
 
   return (
     <>
-      <Button size="sm" onClick={openDialog}>
+      <Button size="sm" disabled={loading} onClick={openDialog}>
         <Plus className="h-3.5 w-3.5" aria-hidden /> Catat Transaksi
       </Button>
-      <Dialog open={open} onClose={() => setOpen(false)} title="Catat Transaksi Keuangan">
+      <Dialog open={open} dismissible={!loading} onClose={() => setOpen(false)} title="Catat Transaksi Keuangan">
         <form onSubmit={handleSubmit} className="space-y-3">
           <p className="rounded-lg border border-line-soft bg-panel-2/60 px-3 py-2 text-xs text-muted">
             Khusus pemasukan dan pengeluaran harian. Pembayaran hutang dicatat di menu Hutang dan pencairan WD di menu Penarikan Dana agar tidak tercatat ganda.
@@ -97,6 +99,7 @@ export function CashflowActions({
                 id="cf-kind"
                 name="kind"
                 value={kind}
+                disabled={loading}
                 onChange={(e) => {
                   const next = e.target.value as "EXPENSE" | "INCOME";
                   setKind(next);
@@ -116,11 +119,12 @@ export function CashflowActions({
                 maxLength={24}
                 required
                 value={amount}
+                disabled={loading}
                 placeholder="cth. 250.000"
                 onChange={(e) => setAmount(e.target.value)}
                 onBlur={() => {
                   const parsed = parseIdrInput(amount);
-                  if (parsed !== null && parsed > 0) setAmount(formatLocalizedNumber(parsed));
+                  if (parsed !== null && D(parsed).gt(0)) setAmount(formatLocalizedNumber(parsed));
                 }}
               />
             </Field>
@@ -131,6 +135,7 @@ export function CashflowActions({
                 id="cf-cat"
                 name="categoryId"
                 value={categoryId}
+                disabled={loading}
                 onChange={(e) => setCategoryId(e.target.value)}
               >
                 <option value="">Tanpa kategori</option>
@@ -146,13 +151,14 @@ export function CashflowActions({
               name="description"
               maxLength={200}
               value={description}
+              disabled={loading}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="cth. belanja mingguan atau bayar listrik"
             />
           </Field>
           {error ? <p className="text-xs text-loss" role="alert">{error}</p> : null}
           <div className="flex justify-end gap-2">
-            <Button variant="secondary" type="button" onClick={() => setOpen(false)}>Batal</Button>
+            <Button variant="secondary" type="button" disabled={loading} onClick={() => setOpen(false)}>Batal</Button>
             <Button type="submit" disabled={loading}>{loading ? "Menyimpan…" : "Simpan"}</Button>
           </div>
         </form>

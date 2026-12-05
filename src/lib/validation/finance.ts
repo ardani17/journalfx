@@ -27,10 +27,15 @@ export const wdCompleteSchema = z.object({
 
 const isDebtMoney = (value: number) => D(value).decimalPlaces() <= 2 && Number.isSafeInteger(D(value).times(100).toNumber());
 const moneyPrecision = "Nominal harus dalam rentang yang didukung dan maksimal dua desimal";
+const idrInput = z.union([z.number(), z.string().trim().max(32)])
+  .transform(String)
+  .refine((value) => /^(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(value) && D(value).times(100).lte(Number.MAX_SAFE_INTEGER), moneyPrecision);
+const numericInput = z.union([z.number(), z.string().trim().min(1)]).transform(Number);
+const dueDayInput = numericInput.pipe(z.number().int().min(1).max(31));
 
 export const categorySchema = z.object({
   name: z.string().trim().min(2, "Nama kategori minimal 2 karakter").max(60),
-  plannedAmount: z.coerce.number().min(0, "Nominal tidak boleh negatif").refine(isDebtMoney, moneyPrecision),
+  plannedAmount: idrInput,
 });
 
 export const categoryUpdateSchema = categorySchema.extend({
@@ -39,7 +44,7 @@ export const categoryUpdateSchema = categorySchema.extend({
 
 export const financialTxSchema = z.object({
   kind: z.enum(["INCOME", "EXPENSE"]),
-  amount: z.coerce.number().positive("Jumlah harus lebih dari 0").refine(isDebtMoney, moneyPrecision),
+  amount: idrInput.refine((value) => /[1-9]/.test(value), "Jumlah harus lebih dari 0"),
   currency: z.string().length(3).default("IDR"),
   description: z.string().trim().max(200).optional(),
   categoryId: z.preprocess(
@@ -49,7 +54,6 @@ export const financialTxSchema = z.object({
   occurredAt: isoDate.optional(),
 });
 
-const numericInput = z.union([z.number(), z.string().trim().min(1)]).transform(Number);
 const debtTermsFields = z.object({
   repaymentMode: z.enum(["recurring", "one_time", "flexible"]),
   interestRate: z.preprocess(
@@ -104,10 +108,7 @@ export const debtTermsSchema = debtTermsFields.extend({
     (value) => (typeof value === "string" && value.trim() === "" ? null : value),
     z.string().trim().max(80).nullable().optional(),
   ),
-  dueDay: z.preprocess(
-    (value) => (value === "" || value === null ? null : value),
-    z.coerce.number().int().min(1).max(31).nullable().optional(),
-  ),
+  dueDay: dueDayInput.nullable().optional(),
   notes: z.preprocess(
     (value) => (typeof value === "string" && value.trim() === "" ? null : value),
     z.string().trim().max(500).nullable().optional(),
@@ -119,7 +120,7 @@ export const debtSchema = debtTermsFields.partial({ repaymentMode: true, interes
   name: z.string().trim().min(2, "Nama hutang minimal 2 karakter").max(80),
   creditor: z.string().trim().max(80).optional(),
   principalOriginal: z.coerce.number().positive("Pokok hutang harus positif").refine(isDebtMoney, moneyPrecision),
-  dueDay: z.coerce.number().int().min(1).max(31).optional(),
+  dueDay: dueDayInput.optional(),
   startDate: isoDate.optional(),
   notes: z.string().trim().max(500).optional(),
 }).superRefine(validateDebtTerms);

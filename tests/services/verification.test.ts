@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { D } from "@/lib/money";
 
 const db = vi.hoisted(() => {
@@ -13,7 +13,7 @@ const db = vi.hoisted(() => {
 vi.mock("@/server/db", () => ({ prisma: db }));
 vi.mock("@/server/audit", () => ({ audit: vi.fn() }));
 vi.mock("@/server/services/jisdor", () => ({ getJisdorQuote: vi.fn() }));
-import { addFinancialTransaction, allocateProfit, budgetOverview, deleteDebt, ensureCurrentBudget, financialTotals, reverseDebtPayment, reverseFinancialTransaction, updateCategory } from "@/server/services/finance";
+import { addFinancialTransaction, allocateProfit, budgetOverview, deleteDebt, ensureCurrentBudget, financialTotals, listActiveBudgetCategories, listDebts, reverseDebtPayment, reverseFinancialTransaction, updateCategory } from "@/server/services/finance";
 import { cancelTrade, listTrades } from "@/server/services/trades";
 import { getRecommendation, listWithdrawalSourceAccounts, requestWithdrawal } from "@/server/services/withdrawals";
 import { riskStatus } from "@/server/services/risk";
@@ -188,6 +188,8 @@ describe("weekly withdrawal and risk reconciliation", () => {
 });
 
 describe("service integrity", () => {
+  afterEach(() => vi.useRealTimers());
+
   it("cashflow totals cancel reversed income instead of keeping it as available cash", async () => {
     db.financialTransaction.findMany.mockResolvedValue([
       { id: "income", kind: "INCOME", amount: D(100), currency: "IDR", reversalOfId: null },
@@ -199,7 +201,7 @@ describe("service integrity", () => {
     expect(totals.expense.toNumber()).toBe(50);
   });
   it("rejects a category belonging to another user before creating a financial entry", async () => {
-    db.expenseCategory.findFirst.mockResolvedValue(null);
+    db.budget.findFirst.mockResolvedValue({ categories: [{ id: "foreign", userId: "other", isActive: true }] });
     db.financialTransaction.create.mockResolvedValue({ id: "entry" });
     await expect(addFinancialTransaction("owner", { kind: "EXPENSE", amount: 10, categoryId: "foreign" }))
       .rejects.toMatchObject({ status: 404 });
@@ -234,6 +236,8 @@ describe("service integrity", () => {
   });
 
   it("budget totals exclude reversed expenses and use living allocations for coverage", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-18T00:00:00Z"));
     db.budget.findFirst.mockResolvedValue({ id: "budget", periodStart: new Date("2026-11-01"),
       periodEnd: new Date("2026-12-01"), categories: [{ id: "food", isActive: true, plannedAmount: D(100) }] });
     db.financialTransaction.findMany.mockResolvedValue([
@@ -254,6 +258,7 @@ describe("service integrity", () => {
   it("carries only active categories when creating a new monthly budget", async () => {
     db.budget.findFirst
       .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null)
       .mockResolvedValueOnce({
         id: "prev-budget",
         categories: [
@@ -271,12 +276,20 @@ describe("service integrity", () => {
     expect(created.categories[0]).toMatchObject({ name: "Kebutuhan Dapur", order: 0 });
     expect(db.budget.findFirst).toHaveBeenLastCalledWith(expect.objectContaining({
       where: expect.objectContaining({ periodStart: { lt: expect.any(Date) } }),
-      include: { categories: { where: { isActive: true }, orderBy: { order: "asc" } } },
+      include: { categories: { where: { userId: "owner", isActive: true }, orderBy: { order: "asc" } } },
     }));
   });
 
-  it("tracks uncategorized and inactive-category expenses separately so totals reconcile", async () => {
-    db.budget.findFirst.mockResolvedValue({
+  it.each([null, { categories: [] }])("does not create an empty current budget from cashflow when carry-over is %j", async (previous) => {
+    db.budget.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValueOnce(previous);
+    await expect(listActiveBudgetCategories("owner")).resolves.toEqual([]);
+    expect(db.budget.create).not.toHaveBeenCalled();
+  });
+
+  it("tracks uncategorized and inactive-category expenses in the local month despite a legacy UTC budget", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-30T17:01:00Z"));
+    db.budget.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({
       id: "budget",
       periodStart: new Date("2026-12-01"),
       periodEnd: new Date("2027-01-01"),
@@ -286,13 +299,16 @@ describe("service integrity", () => {
       ],
     });
     db.financialTransaction.findMany.mockResolvedValue([
-      { id: "tx-1", kind: "EXPENSE", amount: D(1_200_000), currency: "IDR", categoryId: "kitchen", reversalOfId: null, occurredAt: new Date("2026-12-05") },
+      { id: "tx-1", kind: "EXPENSE", amount: D(1_200_000), currency: "IDR", categoryId: "kitchen", reversalOfId: null, occurredAt: new Date("2026-11-30T17:00:00Z") },
       { id: "tx-2", kind: "EXPENSE", amount: D(300_000), currency: "IDR", categoryId: null, reversalOfId: null, occurredAt: new Date("2026-12-05") },
       { id: "tx-3", kind: "EXPENSE", amount: D(150_000), currency: "IDR", categoryId: "old", reversalOfId: null, occurredAt: new Date("2026-12-05") },
+      { id: "tx-4", kind: "EXPENSE", amount: D(10), currency: "IDR", categoryId: "kitchen", reversalOfId: null, occurredAt: new Date("2026-12-31T17:00:00Z") },
     ]);
     db.financialBucket.findMany.mockResolvedValue([]);
 
     const overview = await budgetOverview("owner");
+    expect(overview.periodStart.toISOString()).toBe("2026-11-30T17:00:00.000Z");
+    expect(db.budget.create).not.toHaveBeenCalled();
     expect(overview.totalSpent.toNumber()).toBe(1_650_000);
     expect(overview.uncategorizedSpent.toNumber()).toBe(450_000);
   });
@@ -379,6 +395,38 @@ describe("service integrity", () => {
         debtId: "debt-1",
       }),
     }));
+  });
+
+  it("keeps API payment history bounded while full history includes older and canceled payments", async () => {
+    const payments = Array.from({ length: 8 }, (_, i) => ({ id: `pay-${i}` }));
+    db.debt.findMany.mockResolvedValue([{ id: "debt", payments }]);
+    db.debtPayment.findMany.mockResolvedValue([{ reversalOfId: "pay-0" }, { reversalOfId: "pay-7" }]);
+
+    const [limited] = await listDebts("owner");
+    const [full] = await listDebts("owner", true);
+    expect(limited?.payments.map(({ id }) => id)).toEqual(payments.slice(1, 6).map(({ id }) => id));
+    expect(full?.payments).toEqual(payments.map(({ id }, i) => ({ id, reversed: i === 0 || i === 7 })));
+    expect(full?.activePaymentsCount).toBe(6);
+  });
+
+  it.each(["missing expense", "duplicate expense", "duplicate payment", "already reversed expense"])("does not mutate debt when the legacy match has %s", async (problem) => {
+    const paidAt = new Date("2026-12-05T00:00:00Z");
+    db.debt.findFirst.mockResolvedValue({ id: "debt-1" });
+    db.debtPayment.findFirst
+      .mockResolvedValueOnce({ id: "pay-1", paidAt, totalAmount: D(100), createdAt: paidAt, financialTransactionId: null })
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(problem === "duplicate payment" ? { id: "other-pay" } : null);
+    const source = { id: "cf-1", amount: D(100), currency: "IDR" };
+    db.debtPayment.findMany.mockResolvedValue([]);
+    db.financialTransaction.findMany.mockResolvedValue(problem === "missing expense" ? [] : problem === "duplicate expense" ? [source, { ...source, id: "cf-2" }] : [source]);
+    db.financialTransaction.findFirst.mockResolvedValue(problem === "already reversed expense"
+      ? { id: "rev", userId: "owner", debtId: "debt-1", kind: "REVERSAL" } : null);
+
+    await expect(reverseDebtPayment("owner", "debt-1", "pay-1")).rejects.toMatchObject({ status: 409 });
+    expect(db.debtPayment.update).not.toHaveBeenCalled();
+    expect(db.debtPayment.create).not.toHaveBeenCalled();
+    expect(db.financialTransaction.create).not.toHaveBeenCalled();
+    expect(db.debt.update).not.toHaveBeenCalled();
   });
 
   it("deletes empty debts and rejects deleting debts with active payments", async () => {

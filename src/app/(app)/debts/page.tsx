@@ -19,7 +19,8 @@ export const metadata = { title: "Hutang" };
 
 export default async function DebtsPage() {
   const user = await requireUser();
-  const [debts, fx] = await Promise.all([listDebts(user.id), getJisdorQuote()]);
+  // ponytail: load history in one request; paginate if payment histories grow large.
+  const [debts, fx] = await Promise.all([listDebts(user.id, true), getJisdorQuote()]);
 
   const totalOriginal = debts.reduce((s, d) => s.add(D(d.principalOriginal)), new Decimal(0));
   const totalRemaining = debts.reduce((s, d) => s.add(D(d.principalRemaining)), new Decimal(0));
@@ -51,7 +52,7 @@ export default async function DebtsPage() {
         interestRate: debt.interestRate === null ? null : D(debt.interestRate),
         repaymentMode: debt.repaymentMode,
       })?.note ?? null : null,
-      lastPayments: debt.payments.map((payment) => ({
+      payments: debt.payments.map((payment) => ({
         id: payment.id,
         paidAt: payment.paidAt.toISOString(),
         totalAmount: payment.totalAmount.toString(),
@@ -103,7 +104,7 @@ export default async function DebtsPage() {
         </Card>
       </div>
 
-      <DebtsClient debts={debtCards} />
+      <DebtsClient debts={debtCards} timezone={user.timezone} />
     </PageShell>
   );
 }

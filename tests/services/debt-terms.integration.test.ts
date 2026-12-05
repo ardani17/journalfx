@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/server/db";
-import { createDebt, deleteDebt, ensureCurrentBudget, financialTotals, listDebts, payDebt, reverseDebtPayment, serializeDebt, updateDebtTerms } from "@/server/services/finance";
+import { addCategory, addFinancialTransaction, createDebt, deleteDebt, ensureCurrentBudget, financialTotals, listActiveBudgetCategories, listDebts, payDebt, reverseDebtPayment, serializeDebt, updateDebtTerms } from "@/server/services/finance";
 import { markAllRead, refreshNotifications } from "@/server/services/reviews";
 
 vi.mock("@/server/services/risk", () => ({ riskStatus: async () => ({ breaches: [] }) }));
@@ -38,6 +38,42 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("PostgreSQL debt terms", () =>
     const userId = await newOwner();
     const budgets = await Promise.all(Array.from({ length: 4 }, () => ensureCurrentBudget(userId)));
     expect(new Set(budgets.map(({ id }) => id)).size).toBe(1);
+    expect(await prisma.budget.count({ where: { userId } })).toBe(1);
+  });
+
+  it("carries categories on a cashflow-first visit and only accepts categories from the transaction month", async () => {
+    const userId = await newOwner();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-15T00:00:00Z"));
+    expect(await listActiveBudgetCategories(userId)).toEqual([]);
+    expect(await prisma.budget.count({ where: { userId } })).toBe(0);
+    const previous = await addCategory(userId, "Dapur", 250_000);
+
+    vi.setSystemTime(new Date("2026-11-30T17:01:00Z"));
+    const lists = await Promise.all(Array.from({ length: 4 }, () => listActiveBudgetCategories(userId)));
+    const [current] = lists[0]!;
+    expect(current).toMatchObject({ name: "Dapur" });
+    expect(current?.id).not.toBe(previous.id);
+    expect(lists.every((options) => options[0]?.id === current?.id)).toBe(true);
+    expect(await prisma.budget.count({ where: { userId } })).toBe(2);
+
+    const expense = { kind: "EXPENSE", amount: 50_000 } as const;
+    await expect(addFinancialTransaction(userId, { ...expense, categoryId: previous.id })).rejects.toMatchObject({ status: 404 });
+    await expect(addFinancialTransaction(userId, { ...expense, categoryId: previous.id, occurredAt: "2026-11-30T16:59:59Z" }))
+      .resolves.toMatchObject({ categoryId: previous.id });
+    const exact = await addFinancialTransaction(userId, { ...expense, amount: "80000000000000.01", categoryId: current!.id, occurredAt: "2026-12-01" });
+    expect(exact).toMatchObject({ categoryId: current!.id, occurredAt: new Date("2026-11-30T17:00:00.000Z") });
+    expect(exact.amount.toString()).toBe("80000000000000.01");
+  });
+
+  it("keeps the existing monthly budget when an account changes timezone", async () => {
+    const userId = await newOwner();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-17T00:00:00Z"));
+    await prisma.user.update({ where: { id: userId }, data: { timezone: "UTC" } });
+    const category = await addCategory(userId, "Dapur", 250_000);
+    await prisma.user.update({ where: { id: userId }, data: { timezone: "Asia/Jakarta" } });
+    expect(await listActiveBudgetCategories(userId)).toEqual([{ id: category.id, name: "Dapur" }]);
     expect(await prisma.budget.count({ where: { userId } })).toBe(1);
   });
 
@@ -107,11 +143,16 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("PostgreSQL debt terms", () =>
 
   it("reminds about a monthly due day without an installment amount", async () => {
     const userId = await newOwner();
-    await createDebt(userId, { name: "Cicilan bulanan", principalOriginal: 3000, repaymentMode: "recurring", installmentFreq: "monthly", dueDay: 15 });
+    const debt = await createDebt(userId, { name: "Cicilan bulanan", principalOriginal: 3000, repaymentMode: "recurring", installmentFreq: "monthly", dueDay: 1 });
     vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date("2026-12-13T00:00:00Z"));
+    vi.setSystemTime(new Date("2026-12-30T00:00:00Z"));
+    await Promise.all([refreshNotifications(userId), refreshNotifications(userId)]);
+    await markAllRead(userId);
+    vi.setSystemTime(new Date("2027-01-01T00:00:00Z"));
     await refreshNotifications(userId);
-    expect(await prisma.notification.count({ where: { userId, kind: "debt" } })).toBe(1);
+    const reminders = await prisma.notification.findMany({ where: { userId, kind: "debt" } });
+    expect(reminders.map(({ id }) => id)).toEqual([`debt-due:${debt.id}:2027-01-01`]);
+    expect(reminders[0]?.readAt).not.toBeNull();
   });
 
   it("reverses the exact cashflow entry and preserves debt payment history", async () => {
@@ -134,11 +175,60 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("PostgreSQL debt terms", () =>
       .toMatchObject({ reversalOfId: partial.payment.financialTransactionId });
 
     expect((await listDebts(userId))[0]?.payments.map(({ id }) => id)).toEqual([payoff.payment.id]);
+    expect((await listDebts(userId, true))[0]?.payments).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: partial.payment.id, reversed: true }),
+      expect.objectContaining({ id: payoff.payment.id, reversed: false }),
+    ]));
     const revPayoff = await reverseDebtPayment(userId, debt.id, payoff.payment.id);
     expect(revPayoff.debt.principalRemaining.toNumber()).toBe(1_000_000);
     expect((await financialTotals(userId)).expense.toNumber()).toBe(0);
 
     await expect(deleteDebt(userId, debt.id)).rejects.toMatchObject({ status: 400 });
     expect(await prisma.debtPayment.count({ where: { debtId: debt.id } })).toBe(4);
+  });
+
+  it("reverses one exact legacy pair even when another payment has the same date and amount", async () => {
+    const userId = await newOwner();
+    const debt = await createDebt(userId, { name: "Pinjaman lama", principalOriginal: 300 });
+    const input = { totalAmount: 100, interestPortion: 0, feePortion: 0, paidAt: "2026-11-25" };
+    const { payment: first } = await payDebt(userId, debt.id, input);
+    const { payment: second } = await payDebt(userId, debt.id, input);
+    const legacyCreatedAt = new Date("2026-11-26T00:00:00Z");
+    await prisma.$transaction([
+      prisma.debtPayment.update({ where: { id: first.id }, data: { financialTransactionId: null, createdAt: legacyCreatedAt } }),
+      prisma.financialTransaction.update({ where: { id: first.financialTransactionId! }, data: { createdAt: legacyCreatedAt } }),
+    ]);
+
+    await reverseDebtPayment(userId, debt.id, first.id);
+    expect(await prisma.debtPayment.findUnique({ where: { id: first.id } })).toMatchObject({ financialTransactionId: first.financialTransactionId });
+    expect(await prisma.financialTransaction.findMany({ where: { userId, kind: "REVERSAL" } }))
+      .toMatchObject([{ reversalOfId: first.financialTransactionId }]);
+    expect((await financialTotals(userId)).expense.toNumber()).toBe(second.totalAmount.toNumber());
+  });
+
+  it("reconciles distinguishable legacy entries only after explicit confirmation", async () => {
+    const userId = await newOwner();
+    const debt = await createDebt(userId, { name: "Pinjaman lama", principalOriginal: 300 });
+    const input = { totalAmount: 100, interestPortion: 0, feePortion: 0, paidAt: "2026-11-25" };
+    const { payment: first } = await payDebt(userId, debt.id, input);
+    const { payment: second } = await payDebt(userId, debt.id, input);
+    const createdAt = new Date("2026-11-26T00:00:00Z");
+    const firstId = first.financialTransactionId!;
+    const secondId = second.financialTransactionId!;
+    await prisma.$transaction([
+      prisma.debtPayment.updateMany({ where: { id: { in: [first.id, second.id] } }, data: { financialTransactionId: null, createdAt } }),
+      prisma.financialTransaction.updateMany({ where: { id: { in: [firstId, secondId] } }, data: { createdAt } }),
+    ]);
+    await expect(reverseDebtPayment(userId, debt.id, first.id, undefined, firstId)).rejects.toMatchObject({ status: 409 });
+    await prisma.financialTransaction.update({ where: { id: firstId }, data: { description: "Nama pinjaman sebelum diedit" } });
+    await expect(reverseDebtPayment(userId, debt.id, first.id)).rejects.toMatchObject({
+      status: 409, details: { cashflowCandidates: expect.arrayContaining([{ id: firstId, description: "Nama pinjaman sebelum diedit", currency: "IDR" }]) },
+    });
+    expect((await financialTotals(userId)).expense.toNumber()).toBe(200);
+    await reverseDebtPayment(userId, debt.id, first.id, undefined, firstId);
+    await reverseDebtPayment(userId, debt.id, second.id);
+    expect(await prisma.debtPayment.findUnique({ where: { id: first.id } })).toMatchObject({ financialTransactionId: firstId });
+    expect(await prisma.debtPayment.findUnique({ where: { id: second.id } })).toMatchObject({ financialTransactionId: secondId });
+    expect((await financialTotals(userId)).expense.toNumber()).toBe(0);
   });
 });
