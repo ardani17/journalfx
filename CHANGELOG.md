@@ -8,6 +8,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/) / releases are tagged `v
 
 ## [Unreleased]
 
+## [1.4.13] — 2026-12-05
+
 ### Added
 
 - Disconnect Telegram from account settings and use `/id` when running the local poller.
