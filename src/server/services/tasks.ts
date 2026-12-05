@@ -62,17 +62,19 @@ export async function getTaskDay(userId: string, dateKey: string) {
 
 export async function getTaskDayPage(userId: string, dateKey: string, page: number, pageSize: number) {
   const where = { dailyPlan: { userId, date: new Date(dateKey) } };
-  const total = await prisma.dailyActivity.count({ where });
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  const currentPage = Math.max(0, Math.min(totalPages - 1, page));
-  const start = currentPage * pageSize;
-  const activities = total > 0 ? await prisma.dailyActivity.findMany({
+  const readPage = (skip: number) => prisma.dailyActivity.findMany({
     where,
     select: { id: true, plan: true, status: true },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-    skip: start,
+    skip,
     take: pageSize,
-  }) : [];
+  });
+  const [total, firstPage] = await Promise.all([prisma.dailyActivity.count({ where }), page === 0 ? readPage(0) : undefined]);
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const currentPage = Math.max(0, Math.min(totalPages - 1, page));
+  const start = currentPage * pageSize;
+  const activities = firstPage?.length === Math.min(total, pageSize)
+    ? firstPage : total > 0 ? await readPage(start) : [];
   return { activities, currentPage, totalPages, start };
 }
 

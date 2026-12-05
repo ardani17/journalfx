@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
+import { Agent, fetch } from "undici";
 import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/server/db";
 import { ApiError } from "@/lib/api";
@@ -83,7 +84,11 @@ export async function updateChannel(userId: string, data: Partial<Preferences>, 
   return channelConfig(userId);
 }
 
-async function telegramRequest(token: string, method: "getMe" | "sendMessage" | "answerCallbackQuery", data?: object) {
+const telegramTransport = globalThis as typeof globalThis & { horizonTelegramAgent?: Agent };
+
+type TelegramResponse = { ok: true; result: unknown } | { ok: false; status: number; description: string };
+
+async function telegramRequest(token: string, method: "getMe" | "sendMessage" | "answerCallbackQuery" | "editMessageText", data?: object): Promise<TelegramResponse | null> {
   const started = performance.now();
   let outcome: string | number = "network-error";
   try {
@@ -91,14 +96,23 @@ async function telegramRequest(token: string, method: "getMe" | "sendMessage" | 
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(data ?? {}),
-      signal: AbortSignal.timeout(method === "answerCallbackQuery" ? 1500 : 8000),
+      signal: AbortSignal.timeout(method === "answerCallbackQuery" ? 4000 : 8000),
       redirect: "error",
+      dispatcher: telegramTransport.horizonTelegramAgent ??= new Agent({
+        connect: { family: 4 }, keepAliveTimeout: 60_000, keepAliveMaxTimeout: 300_000,
+      }),
     });
     outcome = response.status;
-    if (!response.ok) return null;
-    const body = await response.json();
-    outcome = body?.ok === true ? "ok" : "rejected";
-    return body?.ok === true ? body.result : null;
+    const body = await response.json().catch((error: unknown) => {
+      if (!(error instanceof SyntaxError)) throw error;
+      return null;
+    }) as { ok?: boolean; result?: unknown; description?: unknown } | null;
+    if (response.ok && body?.ok === true) {
+      outcome = "ok";
+      return { ok: true, result: body.result };
+    }
+    if (response.ok) outcome = "rejected";
+    return { ok: false, status: response.status, description: body?.ok === false && typeof body.description === "string" ? body.description : "" };
   } catch (error) {
     outcome = error instanceof Error && error.name === "TimeoutError" ? "timeout" : "network-error";
     return null;
@@ -111,18 +125,45 @@ async function telegramRequest(token: string, method: "getMe" | "sendMessage" | 
 
 export type TelegramButton = { text: string } & ({ callback_data: string } | { url: string });
 
-export async function sendTelegramText(chatId: string, text: string, buttons?: TelegramButton[][]) {
-  const token = botToken();
-  if (!token) return false;
-  return Boolean(await telegramRequest(token, "sendMessage", {
+export function telegramTextPayload(chatId: string, text: string, buttons?: TelegramButton[][]) {
+  return {
     chat_id: chatId, text, ...(buttons?.length ? { reply_markup: { inline_keyboard: buttons } } : {}),
     link_preview_options: { is_disabled: true },
-  }));
+  };
+}
+
+function textDelivery(response: TelegramResponse | null) {
+  if (response?.ok && response.result) return "sent";
+  return response?.ok === false && response.status >= 400 && response.status < 500 ? "failed" : "unknown";
+}
+
+export async function deliverTelegramText(chatId: string, text: string, buttons?: TelegramButton[][]) {
+  const token = botToken();
+  return token ? textDelivery(await telegramRequest(token, "sendMessage", telegramTextPayload(chatId, text, buttons))) : "failed";
+}
+
+export async function sendTelegramText(chatId: string, text: string, buttons?: TelegramButton[][]) {
+  return await deliverTelegramText(chatId, text, buttons) === "sent";
+}
+
+export async function editTelegramText(chatId: string, messageId: number, text: string, buttons: TelegramButton[][]) {
+  const token = botToken();
+  if (!token) return "failed";
+  const response = await telegramRequest(token, "editMessageText", {
+    ...telegramTextPayload(chatId, text, buttons), message_id: messageId,
+    reply_markup: { inline_keyboard: buttons },
+  });
+  if (response?.ok === false && response.status === 400) {
+    if (/^Bad Request: message is not modified\b/i.test(response.description)) return "sent";
+    if (/^Bad Request: (message to edit not found|message can't be edited)$/i.test(response.description)) return "uneditable";
+  }
+  return textDelivery(response);
 }
 
 export async function answerTelegramCallback(id: string, text?: string, alert = false) {
   const token = botToken();
-  return Boolean(token && await telegramRequest(token, "answerCallbackQuery", { callback_query_id: id, text, show_alert: alert }));
+  const response = token ? await telegramRequest(token, "answerCallbackQuery", { callback_query_id: id, text, show_alert: alert }) : null;
+  return response?.ok === true && response.result === true;
 }
 
 export function telegramCallbackSignature(value: string) {
@@ -136,14 +177,30 @@ function hashLinkCode(code: string, chatId: string) {
   return createHash("sha256").update(`${code}:${chatId}`).digest("hex");
 }
 
+const botUrlLifetimeMs = 5 * 60 * 1000;
+let botUrlLookup: { key: string; url: Promise<string>; expiresAt: number } | undefined;
+
 export async function telegramBotUrl() {
   const token = botToken();
-  if (!token) throw new ApiError(503, "Bot Telegram belum dikonfigurasi.");
-  const bot = await telegramRequest(token, "getMe");
-  if (typeof bot?.username !== "string" || !/^[A-Za-z0-9_]+$/.test(bot.username)) {
-    throw new ApiError(503, "Bot Telegram sedang tidak dapat dihubungi.");
+  if (!token) {
+    botUrlLookup = undefined;
+    throw new ApiError(503, "Bot Telegram belum dikonfigurasi.");
   }
-  return `https://t.me/${bot.username}`;
+  const key = createHash("sha256").update(token).digest("hex");
+  if (botUrlLookup?.key === key && Date.now() < botUrlLookup.expiresAt) return botUrlLookup.url;
+
+  const url = telegramRequest(token, "getMe").then((response) => {
+    const bot = response?.ok ? response.result as { username?: unknown } | null : null;
+    if (typeof bot?.username !== "string" || !/^[A-Za-z0-9_]+$/.test(bot.username)) {
+      throw new ApiError(503, "Bot Telegram sedang tidak dapat dihubungi.");
+    }
+    return `https://t.me/${bot.username}`;
+  }).catch((error) => {
+    if (botUrlLookup?.url === url) botUrlLookup = undefined;
+    throw error;
+  });
+  botUrlLookup = { key, url, expiresAt: Date.now() + botUrlLifetimeMs };
+  return url;
 }
 
 export async function createTelegramLink(userId: string, chatId: string) {
@@ -160,14 +217,17 @@ export async function createTelegramLink(userId: string, chatId: string) {
 }
 
 export async function pairTelegramChat(chatId: string, code: string) {
+  const telegramLinkCodeHash = hashLinkCode(code, chatId);
+  const clearLink = { telegramLinkCodeHash: null, telegramLinkExpiresAt: null };
   try {
     await prisma.notificationChannel.updateMany({
-      where: { telegramLinkCodeHash: hashLinkCode(code, chatId), telegramLinkExpiresAt: { gt: new Date() } },
-      data: { telegramChatId: chatId, telegramLinkCodeHash: null, telegramLinkExpiresAt: null },
+      where: { telegramLinkCodeHash, telegramLinkExpiresAt: { gt: new Date() } },
+      data: { telegramChatId: chatId, ...clearLink },
     });
   } catch (error) {
-    // A chat already paired with another account keeps its current owner.
+    // Refused links cannot be replayed after the existing owner frees the chat.
     if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002") throw error;
+    await prisma.notificationChannel.updateMany({ where: { telegramLinkCodeHash }, data: clearLink });
   }
 }
 

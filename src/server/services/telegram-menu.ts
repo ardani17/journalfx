@@ -7,8 +7,8 @@ import { prisma } from "@/server/db";
 import type { Prisma } from "@/generated/prisma/client";
 import { ledgerPeriodTotals } from "./ledger";
 import {
-  answerTelegramCallback, pairTelegramChat, sendTelegramText, TELEGRAM_MENU_START,
-  telegramCallbackSignature, type TelegramButton,
+  answerTelegramCallback, deliverTelegramText, editTelegramText, pairTelegramChat, sendTelegramText, TELEGRAM_MENU_START,
+  telegramCallbackSignature, telegramTextPayload, type TelegramButton,
 } from "./notify-channels";
 import { completePendingActivity, getTaskDayPage } from "./tasks";
 
@@ -22,6 +22,9 @@ const connectMessage = "Hubungkan Telegram dari Pengaturan → Notifikasi Telegr
 const retryMessage = "Permintaan gagal diproses. Coba lagi sebentar.";
 const unavailableMessage = "Tombol sudah kedaluwarsa atau tidak tersedia.";
 const mainMenuButton = { text: "Menu Utama", callback_data: "horizon:menu" };
+const signedCallbackPattern = /^([wtd])\.([a-z0-9-]{0,36})\.([a-z0-9]{1,7})\.([A-Za-z0-9_-]{16})$/;
+// ponytail: order same-message edits in this process; use a shared queue if deployed across replicas.
+const pendingRenders = new Map<string, Promise<void>>();
 
 async function timeDb<T>(stage: string, run: () => Promise<T>): Promise<T> {
   const started = performance.now();
@@ -66,7 +69,7 @@ function callbackButton(destination: Destination, action: CallbackAction, resour
 }
 
 function readCallback(destination: Destination, value: string) {
-  const match = /^([wtd])\.([a-z0-9-]{0,36})\.([a-z0-9]{1,7})\.([A-Za-z0-9_-]{16})$/.exec(value);
+  const match = signedCallbackPattern.exec(value);
   if (!match) return null;
   const action = match[1] as CallbackAction;
   const resource = match[2]!;
@@ -86,27 +89,47 @@ function requireDelivery(delivered: boolean) {
   if (!delivered) throw new Error("Pengiriman balasan Telegram gagal.");
 }
 
-async function reply(destination: Destination, text: string, buttons: TelegramButton[][] = []) {
-  let delivery: Promise<boolean> | undefined;
+async function whileLinked<T>(destination: Destination, send: () => Promise<T>) {
+  let active = true;
   try {
-    await timeDb("db.replyOwnership", () => prisma.$transaction(async (tx) => {
-      if (!await lockLinkedDestination(tx, destination)) return;
-      // Start sending under the ownership lock. Wait for Telegram after releasing it.
-      delivery = sendTelegramText(destination.chatId, text, buttons).catch(() => false);
-    }));
+    // Keep the destination linked for the duration of the private Bot API request.
+    return await timeDb("db.replyOwnership", () => prisma.$transaction(async (tx) => {
+      const deadline = performance.now() + 3_000;
+      if (await lockLinkedDestination(tx, destination) && active) {
+        // Leave the 8-second Bot API timeout inside the transaction budget.
+        if (performance.now() >= deadline) throw new Error("Verifikasi kepemilikan chat Telegram terlalu lama.");
+        return send();
+      }
+    }, { timeout: 12_000 }));
   } finally {
-    if (delivery) requireDelivery(await delivery);
+    active = false;
   }
 }
 
-async function showMenu(destination: Destination) {
-  await reply(destination, "Pilih menu Horizon Journal.", [
-    [{ text: "Ringkasan Trading", callback_data: "horizon:ringkasan" }],
-    [{ text: "Tugas Hari Ini", callback_data: "horizon:tugas" }],
-  ]);
+async function showText(chatId: string, text: string, buttons: TelegramButton[][], messageId?: number, owner?: Destination) {
+  if (messageId !== undefined) {
+    const edit = () => editTelegramText(chatId, messageId, text, buttons);
+    const result = owner ? await whileLinked(owner, edit) : await edit();
+    if (result !== "uneditable") return result;
+  }
+  const send = () => deliverTelegramText(chatId, text, buttons);
+  const result = owner ? await whileLinked(owner, send) : await send();
+  if (messageId === undefined && result !== undefined) requireDelivery(result === "sent");
+  return result;
 }
 
-async function showWelcome(chatId: string, pairingAttempt: boolean) {
+async function showMenu(chatId: string, messageId?: number) {
+  return showText(chatId, "Pilih menu Horizon Journal.", [
+    [{ text: "Ringkasan Trading", callback_data: "horizon:ringkasan" }],
+    [{ text: "Tugas Hari Ini", callback_data: "horizon:tugas" }],
+  ], messageId);
+}
+
+function telegramChatIdPayload(chatId: string) {
+  return telegramTextPayload(chatId, `Chat ID Telegram Anda: ${chatId}\n\n${pairingInstructions}`, [[mainMenuButton]]);
+}
+
+async function showWelcome(chatId: string, pairingAttempt: boolean, messageId?: number) {
   const intro = pairingAttempt
     ? "Tautan penyambungan tidak berlaku. Buat tautan baru dari Pengaturan."
     : "Selamat datang di Horizon Journal. Hubungkan akun untuk melihat ringkasan trading mingguan dan menyelesaikan tugas harian dari Telegram.";
@@ -114,10 +137,10 @@ async function showWelcome(chatId: string, pairingAttempt: boolean) {
     [{ text: "Lihat Chat ID", callback_data: "horizon:id" }],
     appLink("Buka Pengaturan", "/settings"),
   ].filter((row) => row.length);
-  requireDelivery(await sendTelegramText(chatId, `${intro}\n\nTekan Lihat Chat ID. ${pairingInstructions}`, buttons));
+  return showText(chatId, `${intro}\n\nTekan Lihat Chat ID. ${pairingInstructions}`, buttons, messageId);
 }
 
-async function showSummary(destination: Destination, now: Date) {
+async function showSummary(destination: Destination, now: Date, messageId?: number) {
   const window = zonedPeriod("WEEKLY", now, destination.timezone);
   const summary = await timeDb("db.weeklyTotals", () => ledgerPeriodTotals(destination.userId, window));
   const period = reviewPeriodLabel(window, destination.timezone);
@@ -125,12 +148,12 @@ async function showSummary(destination: Destination, now: Date) {
     ? `P&L terealisasi ${fmtUSDdelta(summary.realizedPnl)}\nJumlah transaksi ${fmtNum(summary.tradesCount, 0)}`
     : "Belum ada transaksi yang terealisasi minggu ini.";
   const buttons = [appLink("Buka Dasbor", "/dashboard"), [mainMenuButton]].filter((row) => row.length);
-  await reply(destination, `Ringkasan Trading\n${period}\n\n${result}`, buttons);
+  return showText(destination.chatId, `Ringkasan Trading\n${period}\n\n${result}`, buttons, messageId, destination);
 }
 
 const taskStatus = { PENDING: "Menunggu", COMPLETED: "Selesai", NOT_COMPLETED: "Tidak selesai" } as const;
 
-async function showTasks(destination: Destination, now: Date, page = 0) {
+async function showTasks(destination: Destination, now: Date, page = 0, messageId?: number) {
   const date = localDateKey(now, destination.timezone);
   const { activities: tasks, currentPage, totalPages, start } = await timeDb(
     "db.taskPage", () => getTaskDayPage(destination.userId, date, page, tasksPerMessage),
@@ -151,31 +174,26 @@ async function showTasks(destination: Destination, now: Date, page = 0) {
   buttons.push([mainMenuButton]);
 
   const header = `Tugas Hari Ini\n${fmtCalendarDateID(date)}${totalPages > 1 ? ` · Halaman ${currentPage + 1}/${totalPages}` : ""}`;
-  await reply(destination, `${header}\n\n${rows.length ? rows.join("\n") : "Belum ada tugas hari ini."}`, buttons);
+  return showText(destination.chatId, `${header}\n\n${rows.length ? rows.join("\n") : "Belum ada tugas hari ini."}`, buttons, messageId, destination);
 }
 
-async function showScreen(chatId: string, command: string, pairingAttempt = false) {
+async function showScreen(chatId: string, command: string, pairingAttempt = false, messageId?: number) {
   if (command === "id") {
-    requireDelivery(await sendTelegramText(chatId, `Chat ID Telegram Anda: ${chatId}\n\n${pairingInstructions}`, [[mainMenuButton]]));
-    return;
+    return showText(chatId, telegramChatIdPayload(chatId).text, [[mainMenuButton]], messageId);
   }
   const destination = await linkedDestination(chatId);
-  if (!destination) {
-    await showWelcome(chatId, pairingAttempt);
-  } else if (command === "ringkasan") {
-    await showSummary(destination, new Date());
-  } else if (command === "tugas") {
-    await showTasks(destination, new Date());
-  } else {
-    await showMenu(destination);
-  }
+  if (!destination) return showWelcome(chatId, pairingAttempt, messageId);
+  if (command === "ringkasan") return showSummary(destination, new Date(), messageId);
+  if (command === "tugas") return showTasks(destination, new Date(), 0, messageId);
+  return showMenu(chatId, messageId);
 }
 
-export async function handleTelegramMessage(chatId: string, text: string) {
+export async function handleTelegramMessage(chatId: string, text: string, directReply: boolean) {
   const match = /^\/(start|id|menu|ringkasan|tugas)(?:@[a-z0-9_]+)?(?:\s+(\S+))?$/i.exec(text.trim());
   const command = match?.[1]?.toLowerCase();
   const payload = match?.[2];
   if (!command || (payload && command !== "start")) return;
+  if (command === "id" && directReply) return { method: "sendMessage", ...telegramChatIdPayload(chatId) };
   if (payload && /^[A-Za-z0-9_-]{43}$/.test(payload)) {
     await timeDb("db.pair", () => pairTelegramChat(chatId, payload));
   }
@@ -188,41 +206,69 @@ export async function handleTelegramMessage(chatId: string, text: string) {
   }
 }
 
-export async function handleTelegramMenuCallback(chatId: string, id: string, data: string) {
+export async function handleTelegramMenuCallback(
+  chatId: string, id: string, data: string, messageId: number,
+  deferAck: (task: () => Promise<void>) => void,
+) {
   const now = new Date();
-  const answer = async (text: string, alert = false) => {
-    if (!await answerTelegramCallback(id, text, alert)) await sendTelegramText(chatId, text);
+  const command = /^horizon:(id|menu|ringkasan|tugas)$/.exec(data)?.[1];
+  const key = `${chatId}:${messageId}`;
+  const previous = pendingRenders.get(key);
+  const turn = command || signedCallbackPattern.test(data) ? Promise.withResolvers<void>() : undefined;
+  if (turn) {
+    const tail = previous ? previous.then(() => turn.promise) : turn.promise;
+    pendingRenders.set(key, tail);
+    void tail.then(() => { if (pendingRenders.get(key) === tail) pendingRenders.delete(key); });
+  }
+
+  const feedback = async (text: string, owner?: Destination) => {
+    const send = () => sendTelegramText(chatId, text);
+    if (owner) await whileLinked(owner, send);
+    else await send();
   };
-  const answerAndShow = async (render: () => Promise<void>, text?: string) => {
-    const [, screen] = await Promise.allSettled([text ? answer(text) : answerTelegramCallback(id), render()]);
-    if (screen.status === "rejected") await sendTelegramText(chatId, retryMessage);
+  const answer = async (text: string, alert = false, owner?: Destination) => {
+    if (!await answerTelegramCallback(id, text, alert)) await feedback(text, owner);
+  };
+  const answerAndShow = async (
+    render: () => Promise<Awaited<ReturnType<typeof showText>>>, text?: string, failure = retryMessage, owner?: Destination,
+  ) => {
+    const acknowledgement = answerTelegramCallback(id, text);
+    if (previous) await previous;
+    const result = await render().catch(() => "failed" as const);
+    turn?.resolve();
+    deferAck(async () => {
+      const acknowledged = await acknowledgement;
+      if (result === "unknown" && text && !acknowledged) await feedback(text, owner);
+    });
+    if (result === "failed") await feedback(failure, owner);
   };
 
   try {
-    const command = /^horizon:(id|menu|ringkasan|tugas)$/.exec(data)?.[1];
     if (command) {
-      await answerAndShow(() => showScreen(chatId, command));
+      await answerAndShow(() => showScreen(chatId, command, false, messageId));
       return;
     }
 
     const destination = await linkedDestination(chatId);
     if (!destination) {
+      turn?.resolve();
       await answer(connectMessage, true);
       return;
     }
     const callback = readCallback(destination, data);
     if (!callback) {
+      turn?.resolve();
       await answer(unavailableMessage, true);
       return;
     }
     if (callback.expiresAt <= now.getTime()) {
-      await answerAndShow(() => showMenu(destination), "Tombol sudah kedaluwarsa. Pilih dari menu baru di chat.");
+      await answerAndShow(() => showMenu(chatId, messageId), "Tombol sudah kedaluwarsa. Pilih lagi dari menu.");
       return;
     }
     if (callback.action !== "d") {
       await answerAndShow(() => callback.action === "w"
-        ? showSummary(destination, now)
-        : showTasks(destination, now, Number.parseInt(callback.resource, 36) || 0));
+        ? showSummary(destination, now, messageId)
+        : showTasks(destination, now, Number.parseInt(callback.resource, 36) || 0, messageId));
       return;
     }
 
@@ -233,15 +279,16 @@ export async function handleTelegramMenuCallback(chatId: string, id: string, dat
     }));
     const label = outcome === "completed" ? "Tugas ditandai selesai."
       : outcome === "already-completed" ? "Tugas sudah selesai." : unavailableMessage;
-    const [acknowledgement, screen] = await Promise.allSettled([
-      answerTelegramCallback(id, label, outcome === "not-available"),
-      outcome === "completed" ? showTasks(destination, now) : undefined,
-    ]);
-    if (screen.status === "rejected" || acknowledgement.status === "rejected" || !acknowledgement.value) {
-      const message = screen.status === "rejected" ? `${label}\nDaftar tugas gagal dimuat. Buka kembali Tugas Hari Ini.` : label;
-      await reply(destination, message).catch(() => {});
+    if (outcome === "completed") {
+      await answerAndShow(() => showTasks(destination, now, 0, messageId), label, `${label}\nDaftar tugas gagal dimuat. Buka kembali Tugas Hari Ini.`, destination);
+    } else {
+      turn?.resolve();
+      await answer(label, outcome === "not-available", outcome === "already-completed" ? destination : undefined);
     }
   } catch {
+    turn?.resolve();
     await answer(retryMessage, true);
+  } finally {
+    turn?.resolve();
   }
 }

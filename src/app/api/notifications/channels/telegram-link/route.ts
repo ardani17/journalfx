@@ -1,4 +1,5 @@
 import { requireUser } from "@/server/auth";
+import { prisma } from "@/server/db";
 import { createTelegramLink, TELEGRAM_MENU_START, telegramBotUrl } from "@/server/services/notify-channels";
 import { handleRouteError, ok, parseBody } from "@/lib/api";
 import { z } from "zod";
@@ -16,6 +17,19 @@ export async function GET() {
     const response = ok({ url: url.href });
     response.headers.set("Cache-Control", "no-store");
     return response;
+  } catch (error) {
+    return handleRouteError(error);
+  }
+}
+
+export async function DELETE() {
+  try {
+    const user = await requireUser();
+    await prisma.notificationChannel.updateMany({
+      where: { userId: user.id },
+      data: { telegramChatId: null, telegramLinkCodeHash: null, telegramLinkExpiresAt: null },
+    });
+    return ok({ disconnected: true });
   } catch (error) {
     return handleRouteError(error);
   }

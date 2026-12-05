@@ -8,7 +8,7 @@ import { balanceSeries, computeBalance, reverseTransaction, weeklySummary } from
 import { dailyPnl, coreMetrics } from "@/server/services/analytics";
 import { allocateProfit, budgetOverview, payDebt } from "@/server/services/finance";
 import { cancelWithdrawal, completeWithdrawal, getRecommendation, listWithdrawalSourceAccounts, listWithdrawals, requestWithdrawal } from "@/server/services/withdrawals";
-import { closeReview, collectFacts, correctReview, getOrCreateReview, saveReviewFields } from "@/server/services/reviews";
+import { closeReview, collectFacts, correctReview, getOrCreateReview, refreshNotifications, saveReviewFields } from "@/server/services/reviews";
 import { reviewPeriodForDate } from "@/lib/review-period";
 import { importStatement } from "@/server/services/imports";
 import { mt5Sync, mt5SyncStatus } from "@/server/services/mt5-sync";
@@ -45,6 +45,20 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("PostgreSQL financial integrat
     await prisma.accountTransaction.create({ data: { userId: user.id, accountId: account.id, type: "DEPOSIT", amount: 200, occurredAt: new Date("2026-01-01") } });
     return { userId: user.id, projectId: project.id, accountId: account.id };
   }
+
+  it("creates one unread notification per title across concurrent dashboard refreshes", async () => {
+    const { userId } = await fixture();
+    const schedule = vi.fn();
+    await Promise.all(Array.from({ length: 4 }, () => refreshNotifications(userId, schedule)));
+    expect(schedule).toHaveBeenCalledOnce();
+    const notices = await prisma.notification.findMany({ where: { userId, kind: "review", readAt: null }, select: { title: true } });
+    expect(notices).toHaveLength(3);
+    expect(new Set(notices.map(({ title }) => title)).size).toBe(3);
+    await prisma.notification.updateMany({ where: { userId, kind: "review" }, data: { readAt: new Date() } });
+    await refreshNotifications(userId, schedule);
+    expect(schedule).toHaveBeenCalledTimes(2);
+    expect(await prisma.notification.count({ where: { userId, kind: "review", readAt: null } })).toBe(3);
+  });
 
   it("excludes future exits and ledger entries from historical Monte Carlo", async () => {
     const { userId, accountId } = await fixture();

@@ -1,5 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
+import { after } from "next/server";
 import { z } from "zod";
+import { getAppOrigin } from "@/lib/app-origin";
 import { telegramWebhookSecret } from "@/server/services/notify-channels";
 import { handleTelegramMenuCallback, handleTelegramMessage } from "@/server/services/telegram-menu";
 import { fail, ok } from "@/lib/api";
@@ -16,7 +18,7 @@ const callbackSchema = z.object({
   callback_query: z.object({
     id: z.string().min(1).max(128),
     from: z.object({ id: telegramId }),
-    message: z.object({ chat: privateChat }),
+    message: z.object({ chat: privateChat, message_id: telegramId }),
     data: z.string().max(64),
   }),
 });
@@ -44,14 +46,18 @@ export async function POST(req: Request) {
       const { from, message, id, data } = callback.data.callback_query;
       if (from.id === message.chat.id) {
         kind = "callback";
-        await handleTelegramMenuCallback(String(from.id), id, data);
+        await handleTelegramMenuCallback(String(from.id), id, data, message.message_id, after);
       }
     } else {
       const parsed = messageSchema.safeParse(body);
       if (parsed.success) {
         const { chat, text } = parsed.data.message;
         kind = "message";
-        await handleTelegramMessage(String(chat.id), text);
+        const origin = getAppOrigin();
+        // The local poller forwards updates but does not execute webhook response methods.
+        const directReply = origin?.protocol === "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname);
+        const reply = await handleTelegramMessage(String(chat.id), text, directReply);
+        if (reply) return Response.json(reply);
       }
     }
     return ok({ received: true });

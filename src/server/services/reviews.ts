@@ -296,7 +296,10 @@ export async function dailyReviewStatuses(userId: string, window: ReviewWindow, 
 /* ───────────────── Notifications ───────────────── */
 
 /** Lightweight in-app reminders, refreshed on demand (dashboard load). */
-export async function refreshNotifications(userId: string) {
+export async function refreshNotifications(
+  userId: string,
+  schedule: (send: () => Promise<void>) => void | Promise<void> = (send) => send(),
+) {
   type Notice = { kind: string; title: string; body?: string; severity: "INFO" | "WARNING" | "CRITICAL"; link?: string };
   const notes: Notice[] = [];
   const datedDebtNotes: (Notice & { id: string; userId: string })[] = [];
@@ -369,20 +372,26 @@ export async function refreshNotifications(userId: string) {
     notes.push({ kind: "risk", title: b, severity: "CRITICAL", link: "/risk" });
   }
 
-  // dedupe against unread
-  const existing = await prisma.notification.findMany({
-    where: { userId, readAt: null },
-    select: { title: true },
-  });
-  const have = new Set(existing.map((e) => e.title));
-  const fresh = notes.filter((n) => !have.has(n.title));
-  const created = await Promise.all(
-    fresh.map((n) => prisma.notification.create({ data: { userId, ...n } })),
-  );
+  const created = notes.length ? await prisma.$transaction(async (tx) => {
+    // Background refreshes can overlap across requests and processes.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'notification-refresh:' + userId}, 0))`;
+    const existing = await tx.notification.findMany({
+      where: { userId, readAt: null }, select: { title: true },
+    });
+    const have = new Set(existing.map(({ title }) => title));
+    const fresh = notes.filter(({ title }) => {
+      if (have.has(title)) return false;
+      have.add(title);
+      return true;
+    });
+    return fresh.length ? tx.notification.createManyAndReturn({ data: fresh.map((note) => ({ userId, ...note })) }) : [];
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted }) : [];
   const notices = [...datedNotices, ...created];
   if (notices.length === 0) return;
-  const { dispatchNotification } = await import("./notify-channels");
-  await Promise.allSettled(notices.map((notice) => dispatchNotification(userId, notice.id, timezone)));
+  await schedule(async () => {
+    const { dispatchNotification } = await import("./notify-channels");
+    await Promise.allSettled(notices.map((notice) => dispatchNotification(userId, notice.id, timezone)));
+  });
 }
 
 export async function markAllRead(userId: string) {
