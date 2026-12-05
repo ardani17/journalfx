@@ -200,7 +200,10 @@ test("personal finance menus (/expenses, /debts, /finance/cashflow) work end-to-
     await page.waitForURL("**/debts**");
     await page.getByRole("button", { name: /Batalkan pembayaran/i }).click();
     const revPayDialog = page.getByRole("dialog", { name: "Batalkan Pembayaran Hutang" });
+    const reversed = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/reverse"));
     await revPayDialog.getByRole("button", { name: "Batalkan Pembayaran" }).click();
+    const reversal = await reversed;
+    expect(reversal.status(), await reversal.text()).toBe(201);
     await expect(revPayDialog).toBeHidden();
     await expect(page.getByText("0.0% lunas")).toBeVisible();
     await expect(page.getByRole("button", { name: "Hapus Pinjaman Modal" })).toHaveCount(0);
