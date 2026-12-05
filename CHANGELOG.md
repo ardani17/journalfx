@@ -8,6 +8,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/) / releases are tagged `v
 
 ## [Unreleased]
 
+## [1.4.12] — 2026-12-05
+
 ### Fixed
 
 - Carry active budget categories into a new month from Cashflow without creating an empty budget. Keep the current budget when the account timezone changes, and validate expense categories against the transaction month.
