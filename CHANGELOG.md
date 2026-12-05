@@ -8,6 +8,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/) / releases are tagged `v
 
 ## [Unreleased]
 
+### Changed
+
+- Manage monthly budget categories on mobile and record personal income and expenses in one place, under Cashflow.
+- Edit debt details and payment schedules. Reverse a debt payment to restore its principal and cancel the matching cashflow entry without erasing payment history.
+
+### Fixed
+
+- Preserve rupiah amounts during entry, keep monthly reminders working when the installment amount is unknown, and avoid duplicate monthly budgets on concurrent first visits.
+- Keep the login page available with a retry message when the session lookup fails.
+
+### Database
+
+- Apply migration `20261205000000_link_debt_payment_cashflow` before deploying this version. New debt payments store an explicit link to their cashflow entry; legacy payments can be reversed only when the matching entry can be identified unambiguously.
+
 ## [1.4.10] — 2026-12-03
 
 - Configure three daily Telegram reminders for incomplete trading journals and pending tasks. Reminders are opt-in and use the account's timezone and quiet hours.
