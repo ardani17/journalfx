@@ -3,17 +3,17 @@ import { D } from "@/lib/money";
 
 const db = vi.hoisted(() => {
   const model = () => ({ findFirst: vi.fn(), findUnique: vi.fn(), findMany: vi.fn(), aggregate: vi.fn(),
-    groupBy: vi.fn(), create: vi.fn(), update: vi.fn(), upsert: vi.fn(), count: vi.fn() });
+    groupBy: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn(), upsert: vi.fn(), count: vi.fn() });
   return { user: model(), trade: model(), expenseCategory: model(), financialTransaction: model(), budget: model(),
     project: model(), financialBucket: model(), financialAllocation: model(), tradingAccount: model(),
     accountTransaction: model(), riskSettings: model(), periodReview: model(),
-    withdrawalRule: model(), withdrawal: model(), debt: model(), exchangeRate: model(),
+    withdrawalRule: model(), withdrawal: model(), debt: model(), debtPayment: model(), exchangeRate: model(),
     $transaction: vi.fn(), $executeRaw: vi.fn() };
 });
 vi.mock("@/server/db", () => ({ prisma: db }));
 vi.mock("@/server/audit", () => ({ audit: vi.fn() }));
 vi.mock("@/server/services/jisdor", () => ({ getJisdorQuote: vi.fn() }));
-import { addFinancialTransaction, allocateProfit, budgetOverview, ensureCurrentBudget, financialTotals, updateCategory } from "@/server/services/finance";
+import { addFinancialTransaction, allocateProfit, budgetOverview, deleteDebt, ensureCurrentBudget, financialTotals, reverseDebtPayment, reverseFinancialTransaction, updateCategory } from "@/server/services/finance";
 import { cancelTrade, listTrades } from "@/server/services/trades";
 import { getRecommendation, listWithdrawalSourceAccounts, requestWithdrawal } from "@/server/services/withdrawals";
 import { riskStatus } from "@/server/services/risk";
@@ -320,5 +320,69 @@ describe("service integrity", () => {
 
     await expect(addFinancialTransaction("owner", { kind: "INCOME", amount: 500_000, categoryId: "cat-1" }))
       .rejects.toMatchObject({ status: 400 });
+  });
+
+  it("reverses cashflow transactions with matching opposite cash sign and rejects double reversals", async () => {
+    db.financialTransaction.findFirst
+      .mockResolvedValueOnce({ id: "exp-1", userId: "owner", kind: "EXPENSE", amount: D(250_000), currency: "IDR", description: "Listrik", debtId: null, withdrawalId: null, reversalOfId: null })
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: "inc-1", userId: "owner", kind: "INCOME", amount: D(500_000), currency: "IDR", description: "Bonus", debtId: null, withdrawalId: null, reversalOfId: null })
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: "exp-1", userId: "owner", kind: "EXPENSE", amount: D(250_000), currency: "IDR", description: "Listrik", debtId: null, withdrawalId: null, reversalOfId: null })
+      .mockResolvedValueOnce({ id: "rev-existing" });
+    db.financialTransaction.create.mockImplementation(async ({ data }) => data);
+
+    const revExpense = await reverseFinancialTransaction("owner", "exp-1");
+    expect(revExpense.amount.toString()).toBe("250000");
+    expect(revExpense.reversalOfId).toBe("exp-1");
+
+    const revIncome = await reverseFinancialTransaction("owner", "inc-1");
+    expect(revIncome.amount.toString()).toBe("-500000");
+    expect(revIncome.reversalOfId).toBe("inc-1");
+
+    await expect(reverseFinancialTransaction("owner", "exp-1")).rejects.toMatchObject({ status: 400 });
+  });
+
+  it("reverses a debt payment, restores debt balance/status, and reverses its linked cashflow expense", async () => {
+    const paidAt = new Date("2026-12-05T00:00:00Z");
+    db.debt.findFirst.mockResolvedValue({
+      id: "debt-1", userId: "owner", name: "KTA", principalOriginal: D(1_000_000), principalRemaining: D(0), status: "PAID", paidOffAt: paidAt,
+    });
+    db.debtPayment.findFirst
+      .mockResolvedValueOnce({
+        id: "pay-1", debtId: "debt-1", userId: "owner", paidAt,
+        totalAmount: D(550_000), interestPortion: D(50_000), feePortion: D(0), principalPortion: D(500_000), reversalOfId: null,
+      })
+      .mockResolvedValueOnce(null);
+    db.debtPayment.create.mockImplementation(async ({ data }) => ({ id: "rev-pay-1", ...data }));
+    db.debt.update.mockImplementation(async ({ data }) => ({ id: "debt-1", ...data }));
+    db.financialTransaction.findMany
+      .mockResolvedValueOnce([{ id: "cf-1", kind: "EXPENSE", amount: D(550_000), currency: "IDR", debtId: "debt-1", occurredAt: paidAt, reversalOfId: null }])
+      .mockResolvedValueOnce([]);
+    db.financialTransaction.create.mockImplementation(async ({ data }) => data);
+
+    const res = await reverseDebtPayment("owner", "debt-1", "pay-1");
+    expect(res.debt.principalRemaining.toString()).toBe("500000");
+    expect(res.debt.status).toBe("ACTIVE");
+    expect(res.debt.paidOffAt).toBeNull();
+    expect(res.reversal.principalPortion.toString()).toBe("-500000");
+    expect(db.financialTransaction.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        kind: "REVERSAL",
+        reversalOfId: "cf-1",
+        debtId: "debt-1",
+      }),
+    }));
+  });
+
+  it("deletes empty debts and rejects deleting debts with active payments", async () => {
+    db.debt.findFirst.mockResolvedValueOnce({ id: "debt-empty", userId: "owner", payments: [] });
+    db.debt.delete.mockResolvedValueOnce({ id: "debt-empty" });
+    await expect(deleteDebt("owner", "debt-empty")).resolves.toEqual({ deleted: true });
+
+    db.debt.findFirst.mockResolvedValueOnce({
+      id: "debt-paid", userId: "owner", payments: [{ id: "p-1", reversalOfId: null }],
+    });
+    await expect(deleteDebt("owner", "debt-paid")).rejects.toMatchObject({ status: 400 });
   });
 });

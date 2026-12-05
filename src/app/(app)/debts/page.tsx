@@ -57,7 +57,9 @@ export default async function DebtsPage() {
         totalAmount: payment.totalAmount.toString(),
         principalPortion: payment.principalPortion.toString(),
         interestPortion: payment.interestPortion.toString(),
+        reversed: payment.reversed,
       })),
+      canDelete: debt.activePaymentsCount === 0,
     };
   });
 

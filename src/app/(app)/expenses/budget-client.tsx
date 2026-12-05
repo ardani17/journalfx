@@ -1,11 +1,12 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Pencil, Plus, Trash2, Wallet } from "lucide-react";
+import { ArrowUpRight, Pencil, Plus, Trash2 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Field, Input, Select } from "@/components/ui/field";
+import { Field, Input } from "@/components/ui/field";
 import { Dialog, Progress } from "@/components/ui/misc";
 import { D, fmtIDR } from "@/lib/money";
 import { formatLocalizedNumber, normalizeNumericInput } from "@/lib/number-input";
@@ -56,12 +57,6 @@ export function BudgetClient({
 
   const [deleteTarget, setDeleteTarget] = useState<Cat | null>(null);
 
-  const [txOpen, setTxOpen] = useState(false);
-  const [txKind, setTxKind] = useState<"EXPENSE" | "INCOME">("EXPENSE");
-  const [txAmount, setTxAmount] = useState("");
-  const [txCategoryId, setTxCategoryId] = useState("");
-  const [txDesc, setTxDesc] = useState("");
-
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -82,15 +77,6 @@ export function BudgetClient({
   function openDeleteCategory(category: Cat) {
     setError(null);
     setDeleteTarget(category);
-  }
-
-  function openTxDialog() {
-    setError(null);
-    setTxKind("EXPENSE");
-    setTxAmount("");
-    setTxCategoryId("");
-    setTxDesc("");
-    setTxOpen(true);
   }
 
   async function submit(url: string, method: string, close: () => void, body?: unknown) {
@@ -138,21 +124,6 @@ export function BudgetClient({
     });
   }
 
-  function handleSaveTransaction(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const amount = parseIdrInput(txAmount);
-    if (amount === null || amount <= 0) {
-      setError("Masukkan jumlah IDR lebih dari 0");
-      return;
-    }
-    void submit("/api/finance/transactions", "POST", () => setTxOpen(false), {
-      kind: txKind,
-      amount,
-      description: txDesc.trim() || undefined,
-      categoryId: txKind === "EXPENSE" && txCategoryId ? txCategoryId : undefined,
-    });
-  }
-
   const activeCategories = categories.filter((c) => c.isActive);
   const extraSpent = D(uncategorizedSpent);
   const totalPlanned = activeCategories.reduce((s, c) => s.plus(D(c.plannedAmount)), D(0));
@@ -164,10 +135,13 @@ export function BudgetClient({
       <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
         <h2 className="text-sm font-semibold">Rincian Kebutuhan Bulanan</h2>
         <div className="flex flex-wrap gap-2">
-          <Button variant="secondary" size="sm" className="flex-1 sm:flex-none" onClick={openTxDialog}>
-            <Wallet className="h-3.5 w-3.5 shrink-0" aria-hidden />
-            <span>Catat Pengeluaran/Pemasukan</span>
-          </Button>
+          <Link
+            href="/finance/cashflow?catat=pengeluaran"
+            className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-line bg-panel px-3 text-xs text-ink transition-colors hover:border-[#3d4a66] hover:bg-panel-2 focus-visible:outline-2 focus-visible:outline-primary sm:flex-none"
+          >
+            <ArrowUpRight className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            <span>Catat di Arus Kas</span>
+          </Link>
           <Button size="sm" className="flex-1 sm:flex-none" onClick={openAddCategory}>
             <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden />
             <span>Tambah Kategori</span>
@@ -315,6 +289,9 @@ export function BudgetClient({
         title={catDialog?.mode === "edit" ? "Edit Kategori Kebutuhan" : "Tambah Kategori Kebutuhan"}
       >
         <form onSubmit={handleSaveCategory} className="space-y-3">
+          <p className="text-xs text-muted">
+            Khusus biaya hidup rutin bulanan. Cicilan hutang dikelola terpisah di menu Hutang agar tidak terhitung ganda.
+          </p>
           <Field label="Nama Kategori" htmlFor="bc-name">
             <Input
               id="bc-name"
@@ -385,75 +362,6 @@ export function BudgetClient({
             </div>
           </div>
         ) : null}
-      </Dialog>
-
-      <Dialog open={txOpen} onClose={() => setTxOpen(false)} title="Catat Pemasukan / Pengeluaran">
-        <form onSubmit={handleSaveTransaction} className="space-y-3">
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Jenis" htmlFor="tx-kind">
-              <Select
-                id="tx-kind"
-                name="kind"
-                value={txKind}
-                onChange={(e) => {
-                  const next = e.target.value as "EXPENSE" | "INCOME";
-                  setTxKind(next);
-                  if (next === "INCOME") setTxCategoryId("");
-                }}
-              >
-                <option value="EXPENSE">Pengeluaran</option>
-                <option value="INCOME">Pemasukan</option>
-              </Select>
-            </Field>
-            <Field label="Jumlah (IDR)" htmlFor="tx-amt">
-              <Input
-                id="tx-amt"
-                name="amount"
-                type="text"
-                inputMode="numeric"
-                maxLength={24}
-                required
-                value={txAmount}
-                placeholder="cth. 250.000"
-                onChange={(e) => setTxAmount(formatIdrTyping(e.target.value))}
-                onBlur={() => {
-                  const parsed = normalizeNumericInput(txAmount, true);
-                  if (parsed !== undefined && D(parsed).gt(0)) setTxAmount(formatLocalizedNumber(parsed));
-                }}
-              />
-            </Field>
-          </div>
-          {txKind === "EXPENSE" ? (
-            <Field label="Kategori" htmlFor="tx-cat">
-              <Select
-                id="tx-cat"
-                name="categoryId"
-                value={txCategoryId}
-                onChange={(e) => setTxCategoryId(e.target.value)}
-              >
-                <option value="">Tanpa kategori</option>
-                {activeCategories.map((c) => (
-                  <option key={c.id} value={c.id}>{c.name}</option>
-                ))}
-              </Select>
-            </Field>
-          ) : null}
-          <Field label="Keterangan" htmlFor="tx-desc">
-            <Input
-              id="tx-desc"
-              name="description"
-              maxLength={200}
-              value={txDesc}
-              onChange={(e) => setTxDesc(e.target.value)}
-              placeholder="cth. belanja mingguan"
-            />
-          </Field>
-          {txOpen && error ? <p className="text-xs text-loss" role="alert">{error}</p> : null}
-          <div className="flex justify-end gap-2 pt-1">
-            <Button variant="secondary" type="button" onClick={() => setTxOpen(false)}>Batal</Button>
-            <Button type="submit" disabled={loading}>{loading ? "Menyimpan…" : "Simpan"}</Button>
-          </div>
-        </form>
       </Dialog>
     </>
   );

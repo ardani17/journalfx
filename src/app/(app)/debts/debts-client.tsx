@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Plus } from "lucide-react";
+import { Plus, Trash2, Undo2 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -11,6 +11,16 @@ import { Dialog, MutationForm } from "@/components/ui/misc";
 import { fmtIDR } from "@/lib/money";
 import { fmtCalendarDateID, fmtDateID } from "@/lib/dates";
 import { isRecurringDebt, type DebtSchedule } from "@/lib/finance/debt";
+import { normalizeNumericInput } from "@/lib/number-input";
+
+interface DebtPaymentDTO {
+  id: string;
+  paidAt: string;
+  totalAmount: string;
+  principalPortion: string;
+  interestPortion: string;
+  reversed: boolean;
+}
 
 interface DebtDTO {
   id: string;
@@ -27,7 +37,8 @@ interface DebtDTO {
   nextDueDate: string | null;
   overdue: boolean;
   projectionNote: string | null;
-  lastPayments: { id: string; paidAt: string; totalAmount: string; principalPortion: string; interestPortion: string }[];
+  lastPayments: DebtPaymentDTO[];
+  canDelete: boolean;
 }
 
 const scheduleLabels: Record<DebtSchedule, string> = {
@@ -40,15 +51,31 @@ const scheduleLabels: Record<DebtSchedule, string> = {
 
 const interestFormatter = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 4 });
 
-function debtTermsFromForm(fd: FormData) {
+function parseMoneyField(raw: FormDataEntryValue | null) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  return normalizeNumericInput(trimmed, true) ?? trimmed;
+}
+
+function debtTermsFromForm(fd: FormData, isEdit: boolean) {
   const schedule = fd.get("schedule") as DebtSchedule;
   const recurring = isRecurringDebt(schedule);
   const interestMode = fd.get("interestMode");
+  const rawInstallment = parseMoneyField(fd.get("installmentAmount"));
+  const rawDueDay = fd.get("dueDay");
+  const dueDayNum = typeof rawDueDay === "string" && rawDueDay.trim() !== "" ? Number(rawDueDay) : null;
+  const nameRaw = typeof fd.get("name") === "string" ? String(fd.get("name")).trim() : "";
+  const creditorRaw = typeof fd.get("creditor") === "string" ? String(fd.get("creditor")).trim() : "";
+
   return {
+    ...(isEdit && nameRaw ? { name: nameRaw } : {}),
+    ...(isEdit ? { creditor: creditorRaw || null } : {}),
     repaymentMode: recurring ? "recurring" : schedule,
     installmentFreq: recurring ? schedule : undefined,
-    installmentAmount: recurring ? fd.get("installmentAmount") || null : undefined,
+    installmentAmount: recurring ? rawInstallment : undefined,
     dueDate: fd.get("dueDate") || null,
+    dueDay: schedule === "monthly" ? dueDayNum : isEdit ? null : undefined,
     interestRate: interestMode === "known" ? fd.get("interestRate") : interestMode === "none" ? 0 : null,
   };
 }
@@ -66,8 +93,13 @@ function DebtTermsFields({ debt }: { debt?: DebtDTO }) {
       </Field>
       {schedule && isRecurringDebt(schedule) ? (
         <Field label="Cicilan per Periode (IDR)" htmlFor="d-inst" hint="Kosongkan jika belum diketahui.">
-          <Input id="d-inst" name="installmentAmount" type="number" min="0.01" step="0.01"
+          <Input id="d-inst" name="installmentAmount" type="text" inputMode="decimal"
             defaultValue={debt?.installmentAmount === "0" ? "" : debt?.installmentAmount ?? ""} />
+        </Field>
+      ) : null}
+      {schedule === "monthly" ? (
+        <Field label="Tanggal Jatuh Tempo Bulanan (1–31)" htmlFor="d-dueday" hint="Opsional, untuk pengingat bulanan.">
+          <Input id="d-dueday" name="dueDay" type="number" min="1" max="31" defaultValue={debt?.dueDay ?? ""} />
         </Field>
       ) : null}
       {schedule === "one_time" || schedule === "yearly" ? (
@@ -109,7 +141,9 @@ function DebtInterestFields({ interestRate }: { interestRate?: string | null }) 
 export function DebtsClient({ debts }: { debts: DebtDTO[] }) {
   const router = useRouter();
   const [debtForm, setDebtForm] = useState<{ kind: "add" } | { kind: "edit"; id: string } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<DebtDTO | null>(null);
   const [payFor, setPayFor] = useState<string | null>(null);
+  const [reverseTarget, setReverseTarget] = useState<{ debt: DebtDTO; payment: DebtPaymentDTO } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const debtToEdit = debtForm?.kind === "edit" ? debts.find((debt) => debt.id === debtForm.id) : undefined;
@@ -140,7 +174,7 @@ export function DebtsClient({ debts }: { debts: DebtDTO[] }) {
 
   return (
     <>
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-semibold">Rencana Pelunasan</h2>
         <Button size="sm" disabled={loading} onClick={() => { setError(null); setDebtForm({ kind: "add" }); }}>
           <Plus className="h-3.5 w-3.5" aria-hidden /> Tambah Hutang
@@ -161,20 +195,23 @@ export function DebtsClient({ debts }: { debts: DebtDTO[] }) {
             const interest = d.interestRate === null ? "Belum diketahui"
               : Number(d.interestRate) === 0 ? "Tanpa bunga" : `${interestFormatter.format(Number(d.interestRate))}% per tahun`;
             return (
-              <Card key={d.id} id={`debt-${d.id}`}>
+              <Card key={d.id} id={`debt-${d.id}`} className="min-w-0">
                 <CardHeader>
-                  <CardTitle className="flex items-center justify-between">
-                    <span>{d.name}{d.creditor ? <span className="ml-1.5 text-xs font-normal text-faint">· {d.creditor}</span> : null}</span>
+                  <CardTitle className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="min-w-0 break-words">
+                      {d.name}
+                      {d.creditor ? <span className="ml-1.5 text-xs font-normal text-faint">· {d.creditor}</span> : null}
+                    </span>
                     <Badge tone={d.status === "PAID" ? "success" : "danger"}>{d.status === "PAID" ? "LUNAS" : "AKTIF"}</Badge>
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-2 text-xs">
                   <div className="grid grid-cols-3 gap-2">
-                    <div><p className="text-[10px] text-faint">Pokok Awal</p><p className="tnum font-semibold">{fmtIDR(d.principalOriginal)}</p></div>
-                    <div><p className="text-[10px] text-faint">Sisa Pokok</p><p className="tnum font-semibold text-loss">{fmtIDR(d.principalRemaining)}</p></div>
-                    <div>
+                    <div className="min-w-0"><p className="text-[10px] text-faint">Pokok Awal</p><p className="tnum break-words font-semibold">{fmtIDR(d.principalOriginal)}</p></div>
+                    <div className="min-w-0"><p className="text-[10px] text-faint">Sisa Pokok</p><p className="tnum break-words font-semibold text-loss">{fmtIDR(d.principalRemaining)}</p></div>
+                    <div className="min-w-0">
                       <p className="text-[10px] text-faint">Bunga</p>
-                      <p className="tnum font-semibold">{interest}</p>
+                      <p className="tnum break-words font-semibold">{interest}</p>
                     </div>
                   </div>
                   <div className="rounded-lg border border-line-soft bg-panel-2/50 px-2.5 py-1.5 text-[11px] text-muted">
@@ -191,17 +228,45 @@ export function DebtsClient({ debts }: { debts: DebtDTO[] }) {
                     {d.projectionNote ? <p>{d.projectionNote}</p> : null}
                   </div>
                   {d.lastPayments.length > 0 ? (
-                    <div>
-                      <p className="mb-1 text-[10px] uppercase tracking-wide text-faint">Pembayaran Terakhir</p>
+                    <div className="space-y-1">
+                      <p className="text-[10px] uppercase tracking-wide text-faint">Pembayaran Terakhir</p>
                       {d.lastPayments.slice(0, 3).map((p) => (
-                        <p key={p.id} className="tnum text-[11px] text-muted">
-                          {fmtDateID(p.paidAt, "d MMM")} — {fmtIDR(p.totalAmount)}
-                          <span className="text-faint"> (pokok {fmtIDR(p.principalPortion)}, bunga {fmtIDR(p.interestPortion)})</span>
-                        </p>
+                        <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
+                          <p className={`tnum min-w-0 ${p.reversed ? "line-through opacity-60" : ""}`}>
+                            {fmtDateID(p.paidAt, "d MMM")} — {fmtIDR(p.totalAmount)}
+                            <span className="text-faint"> (pokok {fmtIDR(p.principalPortion)}, bunga {fmtIDR(p.interestPortion)})</span>
+                          </p>
+                          {p.reversed ? (
+                            <span className="text-[10px] text-faint">Dibatalkan</span>
+                          ) : (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-6 px-2 text-[11px] text-muted hover:text-loss"
+                              disabled={loading}
+                              aria-label={`Batalkan pembayaran ${fmtIDR(p.totalAmount)}`}
+                              onClick={() => { setError(null); setReverseTarget({ debt: d, payment: p }); }}
+                            >
+                              <Undo2 className="h-3 w-3" aria-hidden /> Batalkan
+                            </Button>
+                          )}
+                        </div>
                       ))}
                     </div>
                   ) : null}
                   <div className="flex flex-wrap justify-end gap-2 pt-1">
+                    {d.canDelete ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-muted hover:text-loss"
+                        disabled={loading}
+                        aria-label={`Hapus ${d.name}`}
+                        onClick={() => { setError(null); setDeleteTarget(d); }}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden /> Hapus
+                      </Button>
+                    ) : null}
                     <Button size="sm" variant="secondary" disabled={loading}
                       onClick={() => { setError(null); setDebtForm({ kind: "edit", id: d.id }); }}>
                       Edit Ketentuan
@@ -222,25 +287,34 @@ export function DebtsClient({ debts }: { debts: DebtDTO[] }) {
 
       <Dialog open={debtForm !== null} onClose={() => setDebtForm(null)} title={debtToEdit ? "Edit Ketentuan Hutang" : "Tambah Hutang"}>
         {debtForm ? <MutationForm key={debtToEdit?.id ?? "add"} action={(fd) => {
-          const terms = debtTermsFromForm(fd);
+          const isEdit = Boolean(debtToEdit);
+          const terms = debtTermsFromForm(fd, isEdit);
           if (debtToEdit) {
             return submit(`/api/debts/${debtToEdit.id}`, "PATCH", () => setDebtForm(null), terms);
           } else {
             return submit("/api/debts", "POST", () => setDebtForm(null), {
               ...terms,
               name: fd.get("name"),
-              creditor: fd.get("creditor") || undefined,
-              principalOriginal: fd.get("principalOriginal"),
+              creditor: (fd.get("creditor") as string)?.trim() || undefined,
+              principalOriginal: parseMoneyField(fd.get("principalOriginal")) ?? fd.get("principalOriginal"),
             });
           }
         }} className="space-y-3">
-          {debtToEdit ? <p className="text-sm font-medium">{debtToEdit.name}</p> : <>
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="Nama" htmlFor="d-name"><Input id="d-name" name="name" required minLength={2} maxLength={80} placeholder="Mis. Pinjaman dari teman" /></Field>
-              <Field label="Kreditor" htmlFor="d-creditor"><Input id="d-creditor" name="creditor" maxLength={80} placeholder="Opsional" /></Field>
-            </div>
-            <Field label="Pokok (IDR)" htmlFor="d-principal"><Input id="d-principal" name="principalOriginal" type="number" min="0.01" step="0.01" required /></Field>
-          </>}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Nama" htmlFor="d-name">
+              <Input id="d-name" name="name" required minLength={2} maxLength={80}
+                defaultValue={debtToEdit?.name ?? ""} placeholder="Mis. Pinjaman dari teman" />
+            </Field>
+            <Field label="Kreditor" htmlFor="d-creditor">
+              <Input id="d-creditor" name="creditor" maxLength={80}
+                defaultValue={debtToEdit?.creditor ?? ""} placeholder="Opsional" />
+            </Field>
+          </div>
+          {!debtToEdit ? (
+            <Field label="Pokok (IDR)" htmlFor="d-principal">
+              <Input id="d-principal" name="principalOriginal" type="text" inputMode="decimal" required placeholder="cth. 3.000.000" />
+            </Field>
+          ) : null}
           <DebtTermsFields debt={debtToEdit} />
           {error ? <p className="text-xs text-loss" role="alert">{error}</p> : null}
           <div className="flex justify-end gap-2">
@@ -250,22 +324,56 @@ export function DebtsClient({ debts }: { debts: DebtDTO[] }) {
         </MutationForm> : null}
       </Dialog>
 
+      <Dialog open={deleteTarget !== null} onClose={() => setDeleteTarget(null)} title="Hapus Hutang">
+        {deleteTarget ? (
+          <div className="space-y-3">
+            <p className="text-sm">
+              Hapus catatan hutang <strong>{deleteTarget.name}</strong>?
+            </p>
+            <p className="text-xs text-muted">
+              Hanya hutang yang belum memiliki pembayaran aktif yang dapat dihapus.
+            </p>
+            {error ? <p className="text-xs text-loss" role="alert">{error}</p> : null}
+            <div className="flex justify-end gap-2 pt-1">
+              <Button variant="secondary" type="button" onClick={() => setDeleteTarget(null)}>Batal</Button>
+              <Button
+                variant="danger"
+                type="button"
+                disabled={loading}
+                onClick={() => void submit(`/api/debts/${deleteTarget.id}`, "DELETE", () => setDeleteTarget(null))}
+              >
+                {loading ? "Menghapus…" : "Hapus Hutang"}
+              </Button>
+            </div>
+          </div>
+        ) : null}
+      </Dialog>
+
       <Dialog open={paymentDebt !== undefined} onClose={() => setPayFor(null)} title="Catat Pembayaran Hutang">
         {paymentDebt ? <MutationForm key={paymentDebt.id} action={(fd) => {
           return submit(`/api/debts/${paymentDebt.id}/payments`, "POST", () => setPayFor(null), {
-            totalAmount: fd.get("totalAmount"),
-            interestPortion: fd.get("interestPortion") || 0,
-            feePortion: fd.get("feePortion") || 0,
+            totalAmount: parseMoneyField(fd.get("totalAmount")) ?? fd.get("totalAmount"),
+            interestPortion: parseMoneyField(fd.get("interestPortion")) ?? 0,
+            feePortion: parseMoneyField(fd.get("feePortion")) ?? 0,
             note: fd.get("note") || undefined,
           });
         }} className="space-y-3">
+          <p className="rounded-lg border border-line-soft bg-panel-2/60 px-3 py-2 text-xs text-muted">
+            Pembayaran ini otomatis tercatat sebagai pengeluaran di Arus Kas — tidak perlu dicatat ulang di menu Arus Kas.
+          </p>
           <p className="text-xs text-muted">Sisa pokok {fmtIDR(paymentDebt.principalRemaining)}</p>
-          <Field label="Total Pembayaran (IDR)" htmlFor="p-total"><Input id="p-total" name="totalAmount" type="number" min="0.01" step="0.01" required /></Field>
+          <Field label="Total Pembayaran (IDR)" htmlFor="p-total">
+            <Input id="p-total" name="totalAmount" type="text" inputMode="decimal" required placeholder="cth. 500.000" />
+          </Field>
           <div className="grid gap-3 sm:grid-cols-2">
             {paymentDebt.interestRate === null || Number(paymentDebt.interestRate) !== 0 ? (
-              <Field label="Porsi Bunga (IDR)" htmlFor="p-int"><Input id="p-int" name="interestPortion" type="number" min="0" step="0.01" defaultValue={0} /></Field>
+              <Field label="Porsi Bunga (IDR)" htmlFor="p-int">
+                <Input id="p-int" name="interestPortion" type="text" inputMode="decimal" defaultValue="0" />
+              </Field>
             ) : null}
-            <Field label="Porsi Biaya (IDR)" htmlFor="p-fee"><Input id="p-fee" name="feePortion" type="number" min="0" step="0.01" defaultValue={0} /></Field>
+            <Field label="Porsi Biaya (IDR)" htmlFor="p-fee">
+              <Input id="p-fee" name="feePortion" type="text" inputMode="decimal" defaultValue="0" />
+            </Field>
             <Field label="Catatan" htmlFor="p-note"><Input id="p-note" name="note" maxLength={300} /></Field>
           </div>
           {error ? <p className="text-xs text-loss" role="alert">{error}</p> : null}
@@ -274,6 +382,38 @@ export function DebtsClient({ debts }: { debts: DebtDTO[] }) {
             <Button type="submit" disabled={loading}>Simpan Pembayaran</Button>
           </div>
         </MutationForm> : null}
+      </Dialog>
+
+      <Dialog open={reverseTarget !== null} onClose={() => setReverseTarget(null)} title="Batalkan Pembayaran Hutang">
+        {reverseTarget ? (
+          <div className="space-y-3">
+            <p className="text-sm">
+              Batalkan pembayaran <strong>{fmtIDR(reverseTarget.payment.totalAmount)}</strong> untuk hutang{" "}
+              <strong>{reverseTarget.debt.name}</strong>?
+            </p>
+            <p className="text-xs text-muted">
+              Sisa pokok hutang akan dikembalikan dan pengeluaran terkait di Arus Kas otomatis dibatalkan.
+            </p>
+            {error ? <p className="text-xs text-loss" role="alert">{error}</p> : null}
+            <div className="flex justify-end gap-2 pt-1">
+              <Button variant="secondary" type="button" onClick={() => setReverseTarget(null)}>Batal</Button>
+              <Button
+                variant="danger"
+                type="button"
+                disabled={loading}
+                onClick={() =>
+                  void submit(
+                    `/api/debts/${reverseTarget.debt.id}/payments/${reverseTarget.payment.id}/reverse`,
+                    "POST",
+                    () => setReverseTarget(null),
+                  )
+                }
+              >
+                {loading ? "Membatalkan…" : "Batalkan Pembayaran"}
+              </Button>
+            </div>
+          </div>
+        ) : null}
       </Dialog>
     </>
   );

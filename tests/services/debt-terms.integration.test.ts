@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/server/db";
-import { createDebt, listDebts, payDebt, serializeDebt, updateDebtTerms } from "@/server/services/finance";
+import { createDebt, deleteDebt, financialTotals, listDebts, payDebt, reverseDebtPayment, serializeDebt, updateDebtTerms } from "@/server/services/finance";
 import { markAllRead, refreshNotifications } from "@/server/services/reviews";
 
 vi.mock("@/server/services/risk", () => ({ riskStatus: async () => ({ breaches: [] }) }));
@@ -91,5 +91,28 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("PostgreSQL debt terms", () =>
     const reminders = await prisma.notification.findMany({ where: { userId, kind: "debt" } });
     expect(reminders.map(({ link }) => link).sort()).toEqual([`/debts#debt-${once.id}`, `/debts#debt-${yearly.id}`].sort());
     expect(reminders.every(({ readAt }) => readAt !== null)).toBe(true);
+  });
+
+  it("supports reversing payments back to ACTIVE, reconciling cashflow, and deleting empty debts", async () => {
+    const userId = await newOwner();
+    const debt = await createDebt(userId, { name: "Pinjaman Uji", principalOriginal: 1_000_000, repaymentMode: "flexible", interestRate: 0 });
+    const partial = await payDebt(userId, debt.id, { totalAmount: 400_000, interestPortion: 0, feePortion: 0 });
+    const payoff = await payDebt(userId, debt.id, { totalAmount: 600_000, interestPortion: 0, feePortion: 0 });
+    expect(payoff.debt.status).toBe("PAID");
+
+    await expect(deleteDebt(userId, debt.id)).rejects.toMatchObject({ status: 400 });
+    expect((await financialTotals(userId)).expense.toNumber()).toBe(1_000_000);
+
+    const revPayoff = await reverseDebtPayment(userId, debt.id, payoff.payment.id);
+    expect(revPayoff.debt.status).toBe("ACTIVE");
+    expect(revPayoff.debt.principalRemaining.toNumber()).toBe(600_000);
+    expect((await financialTotals(userId)).expense.toNumber()).toBe(400_000);
+
+    const revPartial = await reverseDebtPayment(userId, debt.id, partial.payment.id);
+    expect(revPartial.debt.principalRemaining.toNumber()).toBe(1_000_000);
+    expect((await financialTotals(userId)).expense.toNumber()).toBe(0);
+
+    await expect(deleteDebt(userId, debt.id)).resolves.toEqual({ deleted: true });
+    expect(await listDebts(userId)).toHaveLength(0);
   });
 });

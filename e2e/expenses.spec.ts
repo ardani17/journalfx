@@ -68,6 +68,8 @@ test("expenses page fits mobile viewports without overflow and supports full cat
 
     await expect(page.getByRole("heading", { name: "Keuangan Pribadi" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Kelola alokasi laba →" })).toHaveAttribute("href", "/finance/allocation");
+    await expect(page.getByRole("button", { name: /Catat Pengeluaran\/Pemasukan/i })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Catat di Arus Kas" })).toHaveAttribute("href", "/finance/cashflow?catat=pengeluaran");
     await expect(page.getByRole("group", { name: "Kebutuhan Dapur" })).toBeVisible();
     await expect(page.getByText("Langganan Dihapus")).toHaveCount(0);
 
@@ -114,24 +116,30 @@ test("expenses page fits mobile viewports without overflow and supports full cat
     await editDialog.getByRole("button", { name: "Simpan" }).click();
     await expect(page.getByRole("group", { name: "Listrik, Air & Internet" })).toBeVisible();
 
-    // 5. Record categorized expense & uncategorized expense; check INCOME hides category select
-    await page.getByRole("button", { name: "Catat Pengeluaran/Pemasukan" }).click();
-    const txDialog = page.getByRole("dialog", { name: "Catat Pemasukan / Pengeluaran" });
+    // 5. Record categorized & uncategorized expense via Arus Kas shortcut (single input source)
+    await page.getByRole("link", { name: "Catat di Arus Kas" }).click();
+    await page.waitForURL("**/finance/cashflow");
+    const txDialog = page.getByRole("dialog", { name: "Catat Transaksi Keuangan" });
+    await expect(txDialog).toBeVisible();
     await txDialog.getByLabel("Jenis").selectOption("INCOME");
-    await expect(txDialog.getByLabel("Kategori")).toHaveCount(0);
+    await expect(txDialog.getByLabel("Kategori Kebutuhan Bulanan")).toHaveCount(0);
     await txDialog.getByLabel("Jenis").selectOption("EXPENSE");
-    await expect(txDialog.getByLabel("Kategori")).toBeVisible();
+    await expect(txDialog.getByLabel("Kategori Kebutuhan Bulanan")).toBeVisible();
     await txDialog.getByLabel("Jumlah (IDR)").fill("1250000");
     await expect(txDialog.getByLabel("Jumlah (IDR)")).toHaveValue("1.250.000");
-    await txDialog.getByLabel("Kategori").selectOption({ label: "Kebutuhan Dapur" });
+    await txDialog.getByLabel("Kategori Kebutuhan Bulanan").selectOption({ label: "Kebutuhan Dapur" });
     await txDialog.getByLabel("Keterangan").fill("Belanja bulanan");
     await txDialog.getByRole("button", { name: "Simpan" }).click();
+    await expect(txDialog).toBeHidden();
 
-    await page.getByRole("button", { name: "Catat Pengeluaran/Pemasukan" }).click();
+    await page.getByRole("button", { name: "Catat Transaksi" }).click();
     await txDialog.getByLabel("Jumlah (IDR)").fill("250000");
     await txDialog.getByLabel("Keterangan").fill("Parkir & tol");
     await txDialog.getByRole("button", { name: "Simpan" }).click();
+    await expect(txDialog).toBeHidden();
 
+    await page.getByRole("navigation", { name: "Tab keuangan" }).getByRole("link", { name: "Kebutuhan Bulanan" }).click();
+    await page.waitForURL("**/expenses");
     await expect(page.getByRole("group", { name: "Pengeluaran tanpa kategori" })).toContainText("Rp250.000");
     await expect(page.getByText("Terpakai Rp1.500.000")).toBeVisible();
     await checkNoHorizontalOverflow(390);

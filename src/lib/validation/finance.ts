@@ -61,7 +61,7 @@ const debtTermsFields = z.object({
   dueDate: z.iso.date().nullable().optional(),
 });
 
-function validateDebtTerms(value: Partial<z.output<typeof debtTermsFields>> & { dueDay?: number }, ctx: z.RefinementCtx) {
+function validateDebtTerms(value: Partial<z.output<typeof debtTermsFields>> & { dueDay?: number | null }, ctx: z.RefinementCtx) {
   const { repaymentMode, installmentFreq, installmentAmount, dueDate, dueDay } = value;
   if (repaymentMode === undefined) {
     if (dueDate || installmentFreq === "yearly") {
@@ -79,12 +79,15 @@ function validateDebtTerms(value: Partial<z.output<typeof debtTermsFields>> & { 
     if (dueDate && installmentFreq !== "yearly") {
       ctx.addIssue({ code: "custom", path: ["dueDate"], message: "Tanggal cicilan pertama hanya berlaku untuk cicilan tahunan" });
     }
-    if (dueDay && installmentFreq === "yearly") {
+    if (dueDay != null && installmentFreq === "yearly") {
       ctx.addIssue({ code: "custom", path: ["dueDay"], message: "Gunakan tanggal cicilan pertama untuk cicilan tahunan" });
+    }
+    if (dueDay != null && installmentFreq === "weekly") {
+      ctx.addIssue({ code: "custom", path: ["dueDay"], message: "Tanggal jatuh tempo bulanan hanya berlaku untuk cicilan bulanan" });
     }
     return;
   }
-  if (installmentFreq || installmentAmount != null || dueDay) {
+  if (installmentFreq || installmentAmount != null || dueDay != null) {
     ctx.addIssue({ code: "custom", path: ["repaymentMode"], message: "Jadwal ini tidak menggunakan cicilan tetap" });
   }
   if (repaymentMode === "one_time" && !dueDate) {
@@ -95,7 +98,21 @@ function validateDebtTerms(value: Partial<z.output<typeof debtTermsFields>> & { 
   }
 }
 
-export const debtTermsSchema = debtTermsFields.superRefine(validateDebtTerms);
+export const debtTermsSchema = debtTermsFields.extend({
+  name: z.string().trim().min(2, "Nama hutang minimal 2 karakter").max(80).optional(),
+  creditor: z.preprocess(
+    (value) => (typeof value === "string" && value.trim() === "" ? null : value),
+    z.string().trim().max(80).nullable().optional(),
+  ),
+  dueDay: z.preprocess(
+    (value) => (value === "" || value === null ? null : value),
+    z.coerce.number().int().min(1).max(31).nullable().optional(),
+  ),
+  notes: z.preprocess(
+    (value) => (typeof value === "string" && value.trim() === "" ? null : value),
+    z.string().trim().max(500).nullable().optional(),
+  ),
+}).superRefine(validateDebtTerms);
 export type DebtTermsInput = z.output<typeof debtTermsSchema>;
 
 export const debtSchema = debtTermsFields.partial({ repaymentMode: true, interestRate: true }).extend({
