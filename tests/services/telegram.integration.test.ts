@@ -7,6 +7,7 @@ import { channelConfig, dispatchNotification, telegramWebhookSecret, updateChann
 import { localDateKey } from "@/lib/review-period";
 import { fmtUSDdelta } from "@/lib/money";
 import { weeklySummary } from "@/server/services/ledger";
+import { getTaskDayPage } from "@/server/services/tasks";
 import { GET as getBot, POST as createLink } from "@/app/api/notifications/channels/telegram-link/route";
 import { POST as testDelivery, PUT as updatePreferences } from "@/app/api/notifications/channels/route";
 import { POST as webhook } from "@/app/api/integrations/telegram/webhook/route";
@@ -17,11 +18,15 @@ import { createPrismaClient } from "../../prisma/client";
 const runTelegramReminders = async () => (await scanReminders(prisma)).result;
 
 vi.mock("@/server/auth", () => ({ requireUser: vi.fn() }));
+const transport = vi.hoisted(() => ({ fetch: vi.fn<(input: string, init: RequestInit) => Promise<Response>>() }));
+vi.mock("undici", async (load) => ({ ...await load<typeof import("undici")>(), fetch: transport.fetch }));
+vi.mock("next/server", async (load) => ({ ...await load<typeof import("next/server")>(), after: () => {} }));
 
 describe.skipIf(process.env.RUN_DB_TESTS !== "1")("Telegram linking and outbound delivery", () => {
   const userIds: string[] = [];
   const messages: {
     chat_id: string;
+    message_id?: number;
     text: string;
     reply_markup?: { inline_keyboard: { text: string; callback_data?: string; url?: string }[][] };
   }[] = [];
@@ -36,22 +41,22 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("Telegram linking and outbound
     vi.stubEnv("APP_ORIGIN", "https://journal.example.test");
     messages.length = 0;
     callbackAnswers.length = 0;
-    vi.stubGlobal("fetch", vi.fn(async (input: string, init: RequestInit) => {
+    transport.fetch.mockImplementation(async (input, init) => {
       if (input.endsWith("/getMe")) return Response.json({ ok: true, result: { username: "Horizon_QA_bot" } });
       if (input.endsWith("/answerCallbackQuery")) {
         callbackAnswers.push(JSON.parse(String(init.body)));
         return Response.json({ ok: true, result: true });
       }
-      if (!input.endsWith("/sendMessage")) throw new Error("Unexpected mock request");
+      if (!/\/(sendMessage|editMessageText)$/.test(input)) throw new Error("Unexpected mock request");
       messages.push(JSON.parse(String(init.body)));
       if (messages.at(-1)?.text.includes("Timeout QA")) throw new Error("Simulated network timeout");
       return Response.json({ ok: true, result: { message_id: messages.length } });
-    }));
+    });
   });
 
   afterEach(() => {
     vi.unstubAllEnvs();
-    vi.unstubAllGlobals();
+    transport.fetch.mockReset();
   });
 
   afterAll(async () => {
@@ -96,7 +101,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("Telegram linking and outbound
       method: "POST",
       headers: { "x-telegram-bot-api-secret-token": telegramWebhookSecret()! },
       body: JSON.stringify({
-        callback_query: { id, from: { id: sender }, data, message: { chat: { id: chat, type } } },
+        callback_query: { id, from: { id: sender }, data, message: { message_id: 42, chat: { id: chat, type } } },
       }),
     }));
   }
@@ -181,11 +186,11 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("Telegram linking and outbound
     expect(telegramWebhookSecret()).toMatch(/^[a-f0-9]{64}$/);
     await update(chat, "/id", "group");
     expect(messages).toHaveLength(0);
-    await update(chat, "/id");
-    expect(messages).toMatchObject([{
-      chat_id: String(chat), text: expect.stringContaining(String(chat)),
+    expect(await (await update(chat, "/id")).json()).toMatchObject({
+      method: "sendMessage", chat_id: String(chat), text: expect.stringContaining(String(chat)),
       reply_markup: { inline_keyboard: [[{ text: "Menu Utama" }]] },
-    }]);
+    });
+    expect(messages).toHaveLength(0);
     expect((await channelConfig(user.id)).telegramChatId).toBeNull();
     await update(chat, await startCommand(user, chat));
     expect((await channelConfig(user.id)).telegramChatId).toBe(String(chat));
@@ -206,6 +211,8 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("Telegram linking and outbound
     const user = await createUser();
     const chat = randomInt(100_000_000, 2_147_483_646);
 
+    expect(await (await update(chat, "/id")).json()).toMatchObject({ data: { received: true } });
+    expect(messages.at(-1)?.text).toContain(String(chat));
     await update(chat, "/start");
     const welcome = messages.at(-1)!;
     expect(welcome.text).toContain("Selamat datang di Horizon Journal");
@@ -398,11 +405,11 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("Telegram linking and outbound
       await runTelegramReminders();
       expect(messages).toHaveLength(0);
       await updateChannel(user.id, { reminderEnabled: true });
-      vi.mocked(fetch).mockRejectedValueOnce(new DOMException("Timed out", "TimeoutError"));
+      transport.fetch.mockRejectedValueOnce(new DOMException("Timed out", "TimeoutError"));
       expect(await runTelegramReminders()).toMatchObject({ failed: 1, sent: 0 });
       vi.setSystemTime(new Date("2026-11-01T06:30:00Z"));
       expect(await runTelegramReminders()).toMatchObject({ failed: 0, sent: 0 });
-      expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
+      expect(transport.fetch).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
     }
@@ -453,23 +460,23 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("Telegram linking and outbound
     expect(messages).toHaveLength(0);
   });
 
-  it("responds with retry guidance when Telegram rejects a welcome or Chat ID message", async () => {
+  it("gives welcome retry guidance without duplicating an edit with unknown delivery", async () => {
     const chat = randomInt(100_000_000, 2_147_483_646);
-    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ok: false }, { status: 503 }));
+    transport.fetch.mockResolvedValueOnce(Response.json({ ok: false }, { status: 503 }));
     expect((await update(chat, "/start")).ok).toBe(true);
     expect(messages.at(-1)?.text).toBe("Permintaan gagal diproses. Coba lagi sebentar.");
 
-    vi.mocked(fetch)
+    transport.fetch
       .mockResolvedValueOnce(Response.json({ ok: true, result: true }))
       .mockResolvedValueOnce(Response.json({ ok: false }, { status: 503 }));
     expect((await click(chat, "chat-id", "horizon:id")).ok).toBe(true);
-    expect(messages.filter(({ text }) => text.startsWith("Permintaan gagal diproses"))).toHaveLength(2);
+    expect(messages.filter(({ text }) => text.startsWith("Permintaan gagal diproses"))).toHaveLength(1);
   });
 
   it("acknowledges an update when its recipient has blocked the bot", async () => {
     const chat = randomInt(100_000_000, 2_147_483_646);
     const blocked = () => Response.json({ ok: false }, { status: 403 });
-    vi.mocked(fetch).mockResolvedValueOnce(blocked()).mockResolvedValueOnce(blocked());
+    transport.fetch.mockResolvedValueOnce(blocked()).mockResolvedValueOnce(blocked());
     expect((await update(chat, "/start")).ok).toBe(true);
     expect((await update(chat + 1, "/start")).ok).toBe(true);
     expect(messages.at(-1)).toMatchObject({ chat_id: String(chat + 1), text: expect.stringContaining("Selamat datang") });
@@ -505,6 +512,14 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("Telegram linking and outbound
       };
       const aliceTask = await getTask(alice.id, "Asia/Jakarta", "Agenda privat Alice");
       const bobTask = await getTask(bob.id, "UTC", "Agenda privat Bob");
+      const date = localDateKey(now, "Asia/Jakarta");
+      const laterTask = await prisma.dailyActivity.create({ data: {
+        dailyPlanId: aliceTask.dailyPlanId, requestScope: aliceTask.requestScope, requestId: randomUUID(),
+        plan: "Agenda berikutnya", kind: "GENERAL", createdAt: new Date(aliceTask.createdAt.getTime() + 1),
+      } });
+      expect(await getTaskDayPage(bob.id, date, 0, 1)).toEqual({ activities: [], currentPage: 0, totalPages: 1, start: 0 });
+      expect(await getTaskDayPage(alice.id, date, 0, 1)).toMatchObject({ activities: [{ id: aliceTask.id }], currentPage: 0, totalPages: 2, start: 0 });
+      expect(await getTaskDayPage(alice.id, date, 9, 1)).toMatchObject({ activities: [{ id: laterTask.id }], currentPage: 1, totalPages: 2, start: 1 });
 
       await update(chat, "/ringkasan");
       const expected = await weeklySummary(alice.id, now);
