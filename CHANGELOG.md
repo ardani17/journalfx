@@ -8,6 +8,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/) / releases are tagged `v
 
 ## [Unreleased]
 
+## [1.4.11] — 2026-12-05
+
 ### Changed
 
 - Manage monthly budget categories on mobile and record personal income and expenses in one place, under Cashflow.
