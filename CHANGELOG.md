@@ -8,6 +8,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/) / releases are tagged `v
 
 ## [Unreleased]
 
+### Fixed
+
+- Carry active budget categories into a new month from Cashflow without creating an empty budget. Keep the current budget when the account timezone changes, and validate expense categories against the transaction month.
+- Preserve fractional rupiah amounts from entry through display, restore budget table navigation, and keep drafts while submissions are pending.
+- Show older and reversed debt payments, and send one monthly reminder per due date. Require confirmation to reverse a legacy cashflow entry when several matches can be told apart, and leave indistinguishable matches unchanged.
+
 ## [1.4.11] — 2026-12-05
 
 ### Changed
