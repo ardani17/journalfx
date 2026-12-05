@@ -8,6 +8,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/) / releases are tagged `v
 
 ## [Unreleased]
 
+### Added
+
+- Disconnect Telegram from account settings and use `/id` when running the local poller.
+
+### Fixed
+
+- Reuse Telegram Bot API connections and cache the bot username to reduce response latency. Update the existing menu message in order within a single process instead of sending duplicate replies.
+- Prevent duplicate dashboard notifications and send Telegram notifications after the dashboard response.
+
+### Security
+
+- Check chat ownership before sending private summaries or tasks, and invalidate rejected Telegram pairing links.
+
 ## [1.4.12] — 2026-12-05
 
 ### Fixed
