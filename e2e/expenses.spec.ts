@@ -97,12 +97,14 @@ test("expenses page fits mobile viewports without overflow and supports full cat
     // Back to 390x844 for mobile interaction lifecycle
     await page.setViewportSize({ width: 390, height: 844 });
 
-    // 3. Add a new category with raw digits -> auto-formats with Indonesian thousand dots
+    // 3. Add a new category with raw digits -> formats on blur without changing the amount
     await page.getByRole("button", { name: "Tambah Kategori" }).click();
     const addDialog = page.getByRole("dialog", { name: "Tambah Kategori Kebutuhan" });
     await addDialog.getByLabel("Nama Kategori").fill("Listrik & Internet");
-    await addDialog.getByLabel("Nominal Bulanan (IDR)").fill("1500000");
-    await expect(addDialog.getByLabel("Nominal Bulanan (IDR)")).toHaveValue("1.500.000");
+    const categoryAmount = addDialog.getByLabel("Nominal Bulanan (IDR)");
+    await categoryAmount.pressSequentially("1500000");
+    await categoryAmount.press("Tab");
+    await expect(categoryAmount).toHaveValue("1.500.000");
     await addDialog.getByRole("button", { name: "Simpan" }).click();
     await expect(page.getByRole("group", { name: "Listrik & Internet" })).toBeVisible();
 
@@ -112,6 +114,7 @@ test("expenses page fits mobile viewports without overflow and supports full cat
     await expect(editDialog.getByLabel("Nominal Bulanan (IDR)")).toHaveValue("1.500.000");
     await editDialog.getByLabel("Nama Kategori").fill("Listrik, Air & Internet");
     await editDialog.getByLabel("Nominal Bulanan (IDR)").fill("2000000");
+    await editDialog.getByLabel("Nominal Bulanan (IDR)").press("Tab");
     await expect(editDialog.getByLabel("Nominal Bulanan (IDR)")).toHaveValue("2.000.000");
     await editDialog.getByRole("button", { name: "Simpan" }).click();
     await expect(page.getByRole("group", { name: "Listrik, Air & Internet" })).toBeVisible();
@@ -125,8 +128,15 @@ test("expenses page fits mobile viewports without overflow and supports full cat
     await expect(txDialog.getByLabel("Kategori Kebutuhan Bulanan")).toHaveCount(0);
     await txDialog.getByLabel("Jenis").selectOption("EXPENSE");
     await expect(txDialog.getByLabel("Kategori Kebutuhan Bulanan")).toBeVisible();
-    await txDialog.getByLabel("Jumlah (IDR)").fill("1250000");
-    await expect(txDialog.getByLabel("Jumlah (IDR)")).toHaveValue("1.250.000");
+    const txAmount = txDialog.getByLabel("Jumlah (IDR)");
+    await txAmount.fill("125.50");
+    await expect(txAmount).toHaveValue("125.50");
+    await txAmount.press("Tab");
+    await expect(txAmount).toHaveValue("125,5");
+    await txAmount.fill("");
+    await txAmount.pressSequentially("1250000");
+    await txAmount.press("Tab");
+    await expect(txAmount).toHaveValue("1.250.000");
     await txDialog.getByLabel("Kategori Kebutuhan Bulanan").selectOption({ label: "Kebutuhan Dapur" });
     await txDialog.getByLabel("Keterangan").fill("Belanja bulanan");
     await txDialog.getByRole("button", { name: "Simpan" }).click();

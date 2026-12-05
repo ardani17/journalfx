@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Prisma } from "@/generated/prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 import { userTimezone } from "./time";
 import { prisma } from "@/server/db";
 import { ApiError } from "@/lib/api";
@@ -28,38 +28,37 @@ export async function financialTotals(userId: string) {
 
 export async function ensureCurrentBudget(userId: string) {
   const { start, end } = zonedPeriod("MONTHLY", new Date(), await userTimezone(userId));
-  let budget = await prisma.budget.findFirst({
+  const current = () => prisma.budget.findFirst({
     where: { userId, periodStart: start, periodEnd: end, isActive: true },
     include: { categories: { orderBy: { order: "asc" } } },
   });
-  if (!budget) {
-    // carry active categories from the most recent budget, planned amounts unchanged
-    const prev = await prisma.budget.findFirst({
-      where: { userId, isActive: true },
-      orderBy: { periodStart: "desc" },
-      include: { categories: { orderBy: { order: "asc" } } },
-    });
-    const activePrevCategories = prev?.categories.filter((c) => c.isActive) ?? [];
-    budget = await prisma.budget.create({
+  const budget = await current();
+  if (budget) return budget;
+
+  const prev = await prisma.budget.findFirst({
+    where: { userId, isActive: true, periodStart: { lt: start } },
+    orderBy: { periodStart: "desc" },
+    include: { categories: { where: { isActive: true }, orderBy: { order: "asc" } } },
+  });
+  try {
+    return await prisma.budget.create({
       data: {
         userId,
         periodStart: start,
         periodEnd: end,
-        categories: activePrevCategories.length > 0
-          ? {
-              create: activePrevCategories.map((c, index) => ({
-                userId,
-                name: c.name,
-                plannedAmount: c.plannedAmount,
-                order: index,
-              })),
-            }
+        categories: prev?.categories.length
+          ? { create: prev.categories.map((c, order) => ({ userId, name: c.name, plannedAmount: c.plannedAmount, order })) }
           : undefined,
       },
       include: { categories: { orderBy: { order: "asc" } } },
     });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      const created = await current();
+      if (created) return created;
+    }
+    throw error;
   }
-  return budget;
 }
 
 export async function budgetOverview(userId: string) {
@@ -98,10 +97,12 @@ export async function budgetOverview(userId: string) {
 }
 
 export async function listActiveBudgetCategories(userId: string) {
-  const budget = await ensureCurrentBudget(userId);
-  return budget.categories
-    .filter((c) => c.isActive)
-    .map((c) => ({ id: c.id, name: c.name }));
+  const { start, end } = zonedPeriod("MONTHLY", new Date(), await userTimezone(userId));
+  return prisma.expenseCategory.findMany({
+    where: { userId, isActive: true, budget: { userId, periodStart: start, periodEnd: end, isActive: true } },
+    orderBy: { order: "asc" },
+    select: { id: true, name: true },
+  });
 }
 
 export async function addCategory(userId: string, name: string, plannedAmount: number, req?: Request) {
@@ -128,11 +129,16 @@ export async function updateCategory(
   const existing = await prisma.expenseCategory.findFirst({ where: { id, userId, isActive: true } });
   if (!existing) throw new ApiError(404, "Kategori tidak ditemukan");
   const updated = await prisma.expenseCategory.update({
-    where: { id: existing.id },
+    where: { id, userId, isActive: true },
     data: {
       name: input.name,
       plannedAmount: new Decimal(input.plannedAmount),
     },
+  }).catch((error: unknown) => {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
+      throw new ApiError(404, "Kategori tidak ditemukan");
+    }
+    throw error;
   });
   await audit({
     userId,
@@ -264,8 +270,8 @@ export async function listDebts(userId: string) {
     orderBy: { createdAt: "asc" },
     include: {
       payments: {
-        where: { reversalOfId: null },
-        orderBy: [{ paidAt: "desc" }, { createdAt: "desc" }],
+        where: { userId, reversalOfId: null },
+        orderBy: [{ paidAt: "desc" }, { createdAt: "desc" }, { id: "desc" }],
       },
     },
   });
@@ -282,11 +288,12 @@ export async function listDebts(userId: string) {
       ...payment,
       reversed: reversedIds.has(payment.id),
     }));
-    const activePaymentsCount = annotated.filter((p) => !p.reversed).length;
+    const active = annotated.filter((p) => !p.reversed);
     return {
       ...debt,
-      payments: annotated.slice(0, 5),
-      activePaymentsCount,
+      payments: active.length ? active.slice(0, 5) : annotated.slice(0, 5),
+      activePaymentsCount: active.length,
+      canDelete: annotated.length === 0,
     };
   });
 }
@@ -357,13 +364,11 @@ export async function deleteDebt(userId: string, debtId: string, req?: Request) 
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${userId}))`;
     const debt = await tx.debt.findFirst({
       where: { id: debtId, userId },
-      include: { payments: { select: { id: true, reversalOfId: true } } },
+      include: { payments: { select: { id: true }, take: 1 } },
     });
     if (!debt) throw new ApiError(404, "Hutang tidak ditemukan");
-    const reversedIds = new Set(debt.payments.flatMap((p) => (p.reversalOfId ? [p.reversalOfId] : [])));
-    const activePayments = debt.payments.filter((p) => !p.reversalOfId && !reversedIds.has(p.id));
-    if (activePayments.length > 0) {
-      throw new ApiError(400, "Hutang yang memiliki riwayat pembayaran aktif tidak dapat dihapus — batalkan pembayaran terlebih dahulu");
+    if (debt.payments.length > 0) {
+      throw new ApiError(400, "Hutang dengan riwayat pembayaran tidak dapat dihapus");
     }
     await tx.debt.delete({ where: { id: debtId } });
   });
@@ -381,6 +386,25 @@ export async function reverseDebtPayment(userId: string, debtId: string, payment
     if (payment.reversalOfId) throw new ApiError(400, "Baris pembatalan tidak dapat dibalik lagi");
     const existingRev = await tx.debtPayment.findFirst({ where: { reversalOfId: paymentId } });
     if (existingRev) throw new ApiError(400, "Pembayaran ini sudah dibatalkan");
+
+    let linkedTx: { id: string; amount: Decimal; currency: string } | null | undefined;
+    if (payment.financialTransactionId) {
+      linkedTx = await tx.financialTransaction.findFirst({
+        where: { id: payment.financialTransactionId, userId, debtId, kind: "EXPENSE" },
+      });
+    } else {
+      // ponytail: payments created before the explicit link use their shared transaction timestamp.
+      const matches = await tx.financialTransaction.findMany({
+        where: {
+          userId, debtId, kind: "EXPENSE", occurredAt: payment.paidAt,
+          amount: payment.totalAmount, createdAt: payment.createdAt,
+        },
+        take: 2,
+      });
+      if (matches.length === 1) linkedTx = matches[0];
+    }
+    if (!linkedTx) throw new ApiError(409, "Transaksi arus kas untuk pembayaran ini tidak dapat dipastikan");
+    const cashflowReversal = await tx.financialTransaction.findFirst({ where: { userId, reversalOfId: linkedTx.id } });
 
     const reversal = await tx.debtPayment.create({
       data: {
@@ -410,34 +434,19 @@ export async function reverseDebtPayment(userId: string, debtId: string, payment
       },
     });
 
-    const candidates = await tx.financialTransaction.findMany({
-      where: { userId, debtId, kind: "EXPENSE", reversalOfId: null },
-      orderBy: { createdAt: "desc" },
-    });
-    if (candidates.length > 0) {
-      const alreadyReversed = await tx.financialTransaction.findMany({
-        where: { userId, reversalOfId: { in: candidates.map((c) => c.id) } },
-        select: { reversalOfId: true },
+    if (!cashflowReversal) {
+      await tx.financialTransaction.create({
+        data: {
+          userId,
+          kind: "REVERSAL",
+          amount: D(linkedTx.amount).abs(),
+          currency: linkedTx.currency,
+          occurredAt: reversal.paidAt,
+          description: `Pembatalan pembayaran hutang: ${debt.name}`,
+          debtId,
+          reversalOfId: linkedTx.id,
+        },
       });
-      const alreadyReversedSet = new Set(alreadyReversed.map((r) => r.reversalOfId));
-      const unreversed = candidates.filter(
-        (c) => !alreadyReversedSet.has(c.id) && D(c.amount).eq(D(payment.totalAmount)),
-      );
-      const linkedTx = unreversed.find((c) => c.occurredAt.getTime() === payment.paidAt.getTime()) ?? unreversed[0];
-      if (linkedTx) {
-        await tx.financialTransaction.create({
-          data: {
-            userId,
-            kind: "REVERSAL",
-            amount: D(linkedTx.amount).abs(),
-            currency: linkedTx.currency,
-            occurredAt: new Date(),
-            description: `Pembatalan pembayaran hutang: ${debt.name}`,
-            debtId,
-            reversalOfId: linkedTx.id,
-          },
-        });
-      }
     }
 
     return { debt: updatedDebt, reversal };
@@ -475,11 +484,23 @@ export async function payDebt(
       principalRemaining: debt.principalRemaining,
     });
 
+    const paidAt = input.paidAt ? new Date(input.paidAt) : new Date();
+    const cashflow = await tx.financialTransaction.create({
+      data: {
+        userId,
+        kind: "EXPENSE",
+        amount: split.totalAmount,
+        description: `Pembayaran hutang: ${debt.name}`,
+        debtId,
+        occurredAt: paidAt,
+      },
+    });
     const payment = await tx.debtPayment.create({
       data: {
         userId,
         debtId,
-        paidAt: input.paidAt ? new Date(input.paidAt) : new Date(),
+        paidAt,
+        financialTransactionId: cashflow.id,
         totalAmount: split.totalAmount,
         interestPortion: split.interestPortion,
         feePortion: split.feePortion,
@@ -493,17 +514,6 @@ export async function payDebt(
         principalRemaining: split.remainingAfter,
         status: split.paidOff ? "PAID" : "ACTIVE",
         paidOffAt: split.paidOff ? new Date() : null,
-      },
-    });
-    // optional linkage into cashflow (EXPENSE) when paid from tracked funds
-    await tx.financialTransaction.create({
-      data: {
-        userId,
-        kind: "EXPENSE",
-        amount: split.totalAmount,
-        description: `Pembayaran hutang: ${debt.name}`,
-        debtId,
-        occurredAt: payment.paidAt,
       },
     });
     return { payment, debt: updated };

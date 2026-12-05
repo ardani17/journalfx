@@ -75,7 +75,7 @@ function debtTermsFromForm(fd: FormData, isEdit: boolean) {
     installmentFreq: recurring ? schedule : undefined,
     installmentAmount: recurring ? rawInstallment : undefined,
     dueDate: fd.get("dueDate") || null,
-    dueDay: schedule === "monthly" ? dueDayNum : isEdit ? null : undefined,
+    dueDay: schedule === "monthly" ? (dueDayNum ?? (isEdit ? null : undefined)) : undefined,
     interestRate: interestMode === "known" ? fd.get("interestRate") : interestMode === "none" ? 0 : null,
   };
 }
@@ -331,7 +331,7 @@ export function DebtsClient({ debts }: { debts: DebtDTO[] }) {
               Hapus catatan hutang <strong>{deleteTarget.name}</strong>?
             </p>
             <p className="text-xs text-muted">
-              Hanya hutang yang belum memiliki pembayaran aktif yang dapat dihapus.
+              Hanya hutang tanpa riwayat pembayaran yang dapat dihapus.
             </p>
             {error ? <p className="text-xs text-loss" role="alert">{error}</p> : null}
             <div className="flex justify-end gap-2 pt-1">

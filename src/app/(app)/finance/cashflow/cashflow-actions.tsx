@@ -6,30 +6,11 @@ import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/misc";
 import { Field, Input, Select } from "@/components/ui/field";
-import { D } from "@/lib/money";
-import { formatLocalizedNumber, normalizeNumericInput } from "@/lib/number-input";
+import { formatLocalizedNumber, parseIdrInput } from "@/lib/number-input";
 
 interface CategoryOption {
   id: string;
   name: string;
-}
-
-function formatIdrTyping(raw: string) {
-  const trimmed = raw.trim();
-  if (!trimmed) return "";
-  if (/^\d[\d.]*$/.test(trimmed)) {
-    const digits = trimmed.replaceAll(".", "");
-    if (digits.length <= 15) return formatLocalizedNumber(digits);
-  }
-  return raw;
-}
-
-function parseIdrInput(raw: string) {
-  const normalized = normalizeNumericInput(raw, true);
-  if (normalized === undefined) return null;
-  const num = Number(normalized);
-  if (!Number.isFinite(num)) return null;
-  return num;
 }
 
 export function CashflowActions({
@@ -131,15 +112,15 @@ export function CashflowActions({
                 id="cf-amt"
                 name="amount"
                 type="text"
-                inputMode="numeric"
+                inputMode="decimal"
                 maxLength={24}
                 required
                 value={amount}
                 placeholder="cth. 250.000"
-                onChange={(e) => setAmount(formatIdrTyping(e.target.value))}
+                onChange={(e) => setAmount(e.target.value)}
                 onBlur={() => {
-                  const parsed = normalizeNumericInput(amount, true);
-                  if (parsed !== undefined && D(parsed).gt(0)) setAmount(formatLocalizedNumber(parsed));
+                  const parsed = parseIdrInput(amount);
+                  if (parsed !== null && parsed > 0) setAmount(formatLocalizedNumber(parsed));
                 }}
               />
             </Field>

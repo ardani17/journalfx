@@ -258,7 +258,6 @@ describe("service integrity", () => {
         id: "prev-budget",
         categories: [
           { id: "active-cat", name: "Kebutuhan Dapur", plannedAmount: D(7_000_000), order: 0, isActive: true },
-          { id: "deleted-cat", name: "Kategori Dihapus", plannedAmount: D(2_000_000), order: 1, isActive: false },
         ],
       });
     db.budget.create.mockImplementation(async ({ data }) => ({
@@ -270,6 +269,10 @@ describe("service integrity", () => {
     const created = await ensureCurrentBudget("owner");
     expect(created.categories).toHaveLength(1);
     expect(created.categories[0]).toMatchObject({ name: "Kebutuhan Dapur", order: 0 });
+    expect(db.budget.findFirst).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ periodStart: { lt: expect.any(Date) } }),
+      include: { categories: { where: { isActive: true }, orderBy: { order: "asc" } } },
+    }));
   });
 
   it("tracks uncategorized and inactive-category expenses separately so totals reconcile", async () => {
@@ -313,6 +316,9 @@ describe("service integrity", () => {
     const updated = await updateCategory("owner", "cat-1", { name: "Kebutuhan Pokok", plannedAmount: 6_500_000 });
     expect(updated.name).toBe("Kebutuhan Pokok");
     expect(updated.plannedAmount.toNumber()).toBe(6_500_000);
+    expect(db.expenseCategory.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: "cat-1", userId: "owner", isActive: true },
+    }));
 
     db.expenseCategory.findFirst.mockResolvedValueOnce(null);
     await expect(updateCategory("intruder", "cat-1", { name: "Bajakan", plannedAmount: 1000 }))
@@ -350,15 +356,15 @@ describe("service integrity", () => {
     });
     db.debtPayment.findFirst
       .mockResolvedValueOnce({
-        id: "pay-1", debtId: "debt-1", userId: "owner", paidAt,
+        id: "pay-1", debtId: "debt-1", userId: "owner", paidAt, financialTransactionId: "cf-1",
         totalAmount: D(550_000), interestPortion: D(50_000), feePortion: D(0), principalPortion: D(500_000), reversalOfId: null,
       })
       .mockResolvedValueOnce(null);
     db.debtPayment.create.mockImplementation(async ({ data }) => ({ id: "rev-pay-1", ...data }));
     db.debt.update.mockImplementation(async ({ data }) => ({ id: "debt-1", ...data }));
-    db.financialTransaction.findMany
-      .mockResolvedValueOnce([{ id: "cf-1", kind: "EXPENSE", amount: D(550_000), currency: "IDR", debtId: "debt-1", occurredAt: paidAt, reversalOfId: null }])
-      .mockResolvedValueOnce([]);
+    db.financialTransaction.findFirst
+      .mockResolvedValueOnce({ id: "cf-1", kind: "EXPENSE", amount: D(550_000), currency: "IDR", debtId: "debt-1", occurredAt: paidAt, reversalOfId: null })
+      .mockResolvedValueOnce(null);
     db.financialTransaction.create.mockImplementation(async ({ data }) => data);
 
     const res = await reverseDebtPayment("owner", "debt-1", "pay-1");

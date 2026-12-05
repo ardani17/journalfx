@@ -1,6 +1,15 @@
 import { expect, it } from "vitest";
 import { formatTarget, parseSimulationNumber } from "@/app/(app)/simulator/simulator-input";
 import { runSimulationSchema } from "@/lib/validation/planning";
+import { parseIdrInput } from "@/lib/number-input";
+
+it("parses rupiah amounts without silently rounding or dropping decimal separators", () => {
+  expect(parseIdrInput("125.50")).toBe(125.5);
+  expect(parseIdrInput("1.250,50")).toBe(1250.5);
+  expect(parseIdrInput("1250000")).toBe(1250000);
+  expect(parseIdrInput("1.0000")).toBeNull();
+  expect(parseIdrInput("99999999999999,99")).toBeNull();
+});
 
 it("formats and recovers Indonesian targets without interpreting blanks as zero", () => {
   expect(formatTarget(1_000_000)).toBe("1.000.000");

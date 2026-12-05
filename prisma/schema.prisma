@@ -533,6 +533,7 @@ model DebtPayment {
   principalPortion Decimal  @db.Decimal(18, 2) // principalPortion = total − interest − fees
   note             String?
   reversalOfId     String?  @unique
+  financialTransactionId String? @unique
   createdAt        DateTime @default(now())
 
   @@index([userId, debtId, paidAt])

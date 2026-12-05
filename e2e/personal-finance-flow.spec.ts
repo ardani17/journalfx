@@ -85,6 +85,7 @@ test("personal finance menus (/expenses, /debts, /finance/cashflow) work end-to-
     await cfDialog.getByLabel("Jenis").selectOption("INCOME");
     await expect(cfDialog.getByLabel("Kategori Kebutuhan Bulanan")).toHaveCount(0);
     await cfDialog.getByLabel("Jumlah (IDR)").fill("5000000");
+    await cfDialog.getByLabel("Jumlah (IDR)").press("Tab");
     await expect(cfDialog.getByLabel("Jumlah (IDR)")).toHaveValue("5.000.000");
     await cfDialog.getByLabel("Keterangan").fill("Gaji bulanan");
     await cfDialog.getByRole("button", { name: "Simpan" }).click();
@@ -130,7 +131,7 @@ test("personal finance menus (/expenses, /debts, /finance/cashflow) work end-to-
     const debtDialog = page.getByRole("dialog", { name: "Tambah Hutang" });
     await debtDialog.getByLabel("Nama", { exact: true }).fill("Hutang Salah Input");
     await debtDialog.getByLabel("Pokok (IDR)").fill("500000");
-    await debtDialog.getByLabel("Jadwal Pembayaran").selectOption("flexible");
+    await debtDialog.getByLabel("Jadwal Pembayaran").selectOption("monthly");
     await debtDialog.getByRole("button", { name: "Simpan" }).click();
     await expect(debtDialog).toBeHidden();
     await expect(page.getByText("Hutang Salah Input")).toBeVisible();
@@ -197,7 +198,8 @@ test("personal finance menus (/expenses, /debts, /finance/cashflow) work end-to-
     await revPayDialog.getByRole("button", { name: "Batalkan Pembayaran" }).click();
     await expect(revPayDialog).toBeHidden();
     await expect(page.getByText("0.0% lunas")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Hapus Pinjaman Modal" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Hapus Pinjaman Modal" })).toHaveCount(0);
+    await expect(page.getByText("Dibatalkan", { exact: true })).toBeVisible();
 
     await financeTabs.getByRole("link", { name: "Arus Kas" }).click();
     await page.waitForURL("**/finance/cashflow");

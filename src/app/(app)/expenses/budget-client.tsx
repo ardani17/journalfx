@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/field";
 import { Dialog, Progress } from "@/components/ui/misc";
 import { D, fmtIDR } from "@/lib/money";
-import { formatLocalizedNumber, normalizeNumericInput } from "@/lib/number-input";
+import { formatLocalizedNumber, parseIdrInput } from "@/lib/number-input";
 import { cn } from "@/lib/utils";
 
 interface Cat {
@@ -21,24 +21,6 @@ interface Cat {
 }
 
 type CategoryDialogState = { mode: "add" } | { mode: "edit"; category: Cat } | null;
-
-function formatIdrTyping(raw: string) {
-  const trimmed = raw.trim();
-  if (!trimmed) return "";
-  if (/^\d[\d.]*$/.test(trimmed)) {
-    const digits = trimmed.replaceAll(".", "");
-    if (digits.length <= 15) return formatLocalizedNumber(digits);
-  }
-  return raw;
-}
-
-function parseIdrInput(raw: string) {
-  const normalized = normalizeNumericInput(raw, true);
-  if (normalized === undefined) return null;
-  const num = Number(normalized);
-  if (!Number.isFinite(num)) return null;
-  return num;
-}
 
 const desktopGridCols =
   "md:grid-cols-[minmax(0,1.5fr)_minmax(115px,0.9fr)_minmax(115px,0.9fr)_minmax(150px,1.1fr)_76px]";
@@ -191,12 +173,12 @@ export function BudgetClient({
                     </div>
 
                     <div className="col-start-1 row-start-2 min-w-0 md:col-auto md:row-auto md:text-right">
-                      <span className="block text-[10px] uppercase tracking-wide text-faint md:hidden">Terencana</span>
+                      <span className="block text-[10px] uppercase tracking-wide text-faint md:sr-only">Terencana</span>
                       <span className="tnum text-xs text-ink">{fmtIDR(planned)}</span>
                     </div>
 
                     <div className="col-start-2 row-start-2 text-right md:col-auto md:row-auto">
-                      <span className="block text-[10px] uppercase tracking-wide text-faint md:hidden">Terpakai</span>
+                      <span className="block text-[10px] uppercase tracking-wide text-faint md:sr-only">Terpakai</span>
                       <span className={cn("tnum text-xs", overspent ? "font-semibold text-loss" : "text-ink")}>
                         {fmtIDR(spent)}
                       </span>
@@ -252,7 +234,7 @@ export function BudgetClient({
                   </div>
                   <div className="hidden text-right text-xs text-faint md:block">—</div>
                   <div className="text-right">
-                    <span className="block text-[10px] uppercase tracking-wide text-faint md:hidden">Terpakai</span>
+                    <span className="block text-[10px] uppercase tracking-wide text-faint md:sr-only">Terpakai</span>
                     <span className="tnum text-xs font-medium text-ink">{fmtIDR(extraSpent)}</span>
                   </div>
                   <div className="col-span-2 text-[11px] text-faint md:col-span-2">
@@ -269,11 +251,11 @@ export function BudgetClient({
               >
                 <p className="col-span-2 text-xs font-bold text-ink md:col-span-1">Total</p>
                 <div className="min-w-0 md:text-right">
-                  <span className="block text-[10px] uppercase tracking-wide text-faint md:hidden">Terencana</span>
+                  <span className="block text-[10px] uppercase tracking-wide text-faint md:sr-only">Terencana</span>
                   <span className="tnum text-xs font-bold text-primary">{fmtIDR(totalPlanned)}</span>
                 </div>
                 <div className="text-right">
-                  <span className="block text-[10px] uppercase tracking-wide text-faint md:hidden">Terpakai</span>
+                  <span className="block text-[10px] uppercase tracking-wide text-faint md:sr-only">Terpakai</span>
                   <span className="tnum text-xs font-bold text-ink">{fmtIDR(totalSpent)}</span>
                 </div>
                 <div className="hidden md:col-span-2 md:block" />
@@ -309,15 +291,15 @@ export function BudgetClient({
               id="bc-amt"
               name="plannedAmount"
               type="text"
-              inputMode="numeric"
+              inputMode="decimal"
               maxLength={24}
               required
               value={catAmount}
               placeholder="cth. 3.000.000"
-              onChange={(e) => setCatAmount(formatIdrTyping(e.target.value))}
+              onChange={(e) => setCatAmount(e.target.value)}
               onBlur={() => {
-                const parsed = normalizeNumericInput(catAmount, true);
-                if (parsed !== undefined && D(parsed).gte(0)) setCatAmount(formatLocalizedNumber(parsed));
+                const parsed = parseIdrInput(catAmount);
+                if (parsed !== null && parsed >= 0) setCatAmount(formatLocalizedNumber(parsed));
               }}
             />
           </Field>

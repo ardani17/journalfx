@@ -59,7 +59,7 @@ export default async function DebtsPage() {
         interestPortion: payment.interestPortion.toString(),
         reversed: payment.reversed,
       })),
-      canDelete: debt.activePaymentsCount === 0,
+      canDelete: debt.canDelete,
     };
   });
 
