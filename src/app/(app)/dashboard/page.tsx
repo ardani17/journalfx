@@ -7,6 +7,7 @@ import {
   Percent,
   CalendarRange,
 } from "lucide-react";
+import { after } from "next/server";
 import { requireUser } from "@/server/auth";
 import { getDefaultProject } from "@/server/services/projects";
 import { balanceSeries, computeBalance, weeklySummary } from "@/server/services/ledger";
@@ -34,7 +35,9 @@ export default async function DashboardPage() {
   const user = await requireUser();
   const project = await getDefaultProject(user.id);
   await checkMilestones(user.id);
-  await refreshNotifications(user.id).catch(() => undefined);
+  after(() => refreshNotifications(user.id).catch(() => {
+    console.warn("[dashboard] Gagal memperbarui notifikasi.");
+  }));
 
   const [balances, weekly, series, wdBundle, budget, debts] = await Promise.all([
     computeBalance(user.id),
