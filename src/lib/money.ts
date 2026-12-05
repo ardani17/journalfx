@@ -68,6 +68,11 @@ export function fmtIDR(v: Decimal.Value | null | undefined): string {
   return `${neg ? "−" : ""}Rp${idrFmt.format(d.abs().toString() as `${number}`)}`;
 }
 
+export function fmtIDRExact(value: Decimal.Value | null | undefined): string {
+  const amount = D(value);
+  return amount.isInteger() ? fmtIDR(amount) : `${amount.isNegative() ? "−" : ""}Rp${fmtDecimal(amount.abs())}`;
+}
+
 /** 5,00% — percent from a percent-value (5.0000 → "5,00%") */
 export function fmtPct(v: Decimal.Value | null | undefined, decimals = 2): string {
   const d = D(v);

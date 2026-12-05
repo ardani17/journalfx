@@ -6,8 +6,8 @@ import { FinanceTabs } from "@/components/finance/finance-tabs";
 import { StatCard } from "@/components/ui/stat-card";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableWrap, TBody, TD, TransactionTableHeader, TR, EmptyRow } from "@/components/ui/table";
-import { D, fmtIDR } from "@/lib/money";
-import { fmtDateID } from "@/lib/dates";
+import { D, fmtIDRExact } from "@/lib/money";
+import { fmtDateTimeID } from "@/lib/dates";
 import { ArrowDownLeft, ArrowUpRight } from "lucide-react";
 import { CashflowActions } from "./cashflow-actions";
 import { ReverseTxButton } from "./reverse-tx-button";
@@ -42,9 +42,9 @@ export default async function CashflowPage({
       />
 
       <div className="grid gap-3 sm:grid-cols-3">
-        <StatCard label="Total Pemasukan" value={fmtIDR(income)} icon={ArrowDownLeft} tone="primary" />
-        <StatCard label="Total Pengeluaran" value={fmtIDR(expense)} icon={ArrowUpRight} tone="loss" />
-        <StatCard label="Arus Kas Bersih" value={fmtIDR(income.minus(expense))} icon={ArrowUpRight} tone={income.minus(expense).gte(0) ? "primary" : "loss"} />
+        <StatCard label="Total Pemasukan" value={fmtIDRExact(income)} valueClass="overflow-visible whitespace-normal wrap-anywhere" icon={ArrowDownLeft} tone="primary" />
+        <StatCard label="Total Pengeluaran" value={fmtIDRExact(expense)} valueClass="overflow-visible whitespace-normal wrap-anywhere" icon={ArrowUpRight} tone="loss" />
+        <StatCard label="Arus Kas Bersih" value={fmtIDRExact(income.minus(expense))} valueClass="overflow-visible whitespace-normal wrap-anywhere" icon={ArrowUpRight} tone={income.minus(expense).gte(0) ? "primary" : "loss"} />
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -72,7 +72,7 @@ export default async function CashflowPage({
 
                 return (
                   <TR key={t.id}>
-                    <TD className="tnum whitespace-nowrap text-xs">{fmtDateID(t.occurredAt, "d MMM yyyy, HH:mm")}</TD>
+                    <TD className="tnum whitespace-nowrap text-xs">{fmtDateTimeID(t.occurredAt, user.timezone)}</TD>
                     <TD>
                       <Badge tone={transactionKinds[t.kind].tone}>{transactionKinds[t.kind].label}</Badge>
                       {t.reversed ? <span className="ml-1 text-xs text-muted">Dibatalkan</span> : null}
@@ -97,7 +97,7 @@ export default async function CashflowPage({
                       )}
                     </TD>
                     <TD className={`tnum text-right text-xs font-semibold ${amountTone}${t.reversed ? " opacity-60" : ""}`}>
-                      {sign}{fmtIDR(absAmount)}
+                      {sign}{fmtIDRExact(absAmount)}
                     </TD>
                     <TD className="max-w-56 truncate text-xs text-faint">{t.description ?? "—"}</TD>
                     <TD className="text-right">

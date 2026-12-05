@@ -8,7 +8,7 @@ import { Progress } from "@/components/ui/misc";
 import { FinanceTabs } from "@/components/finance/finance-tabs";
 import { BudgetClient } from "./budget-client";
 import { TradingCapitalEstimate } from "./trading-capital-estimate";
-import { fmtIDR, fmtNum } from "@/lib/money";
+import { fmtIDR, fmtIDRExact, fmtNum } from "@/lib/money";
 import { PiggyBank } from "lucide-react";
 import { getJisdorQuote } from "@/server/services/jisdor";
 import { JisdorRateNote } from "@/components/finance/jisdor-rate-note";
@@ -20,7 +20,6 @@ export const metadata = { title: "Kebutuhan Bulanan" };
 export default async function ExpensesPage() {
   const user = await requireUser();
   const [overview, fx] = await Promise.all([budgetOverview(user.id), getJisdorQuote()]);
-  const { budget } = overview;
 
   return (
     <PageShell>
@@ -38,8 +37,8 @@ export default async function ExpensesPage() {
             </span>
             <div className="min-w-0 flex-1">
               <p className="text-xs text-muted">Kebutuhan Bulanan (terencana)</p>
-              <p className="tnum break-words text-xl font-bold sm:text-2xl">{fmtIDR(overview.planned)}</p>
-              <p className="tnum text-[11px] text-indigo-soft">≈ {fmtIDR(monthlyToWeekly(overview.planned))} / minggu</p>
+              <p className="tnum wrap-anywhere text-xl font-bold sm:text-2xl">{fmtIDRExact(overview.planned)}</p>
+              <p className="tnum wrap-anywhere text-[11px] text-indigo-soft">≈ {fmtIDR(monthlyToWeekly(overview.planned))} / minggu</p>
               {fx ? <p className="tnum mt-1 text-sm text-ink">{formatFxEstimate(overview.planned, "IDR", fx)} / bulan</p> : null}
               <JisdorRateNote quote={fx} />
             </div>
@@ -48,7 +47,7 @@ export default async function ExpensesPage() {
         <Card>
           <CardHeader>
             <CardTitle className="flex flex-wrap items-center justify-between gap-2">
-              <span>Periode: {budget.periodStart.toLocaleDateString("id-ID", { month: "long", year: "numeric", timeZone: user.timezone })}</span>
+              <span>Periode: {overview.periodStart.toLocaleDateString("id-ID", { month: "long", year: "numeric", timeZone: user.timezone })}</span>
               <Badge tone={overview.coveragePct >= 100 ? "success" : overview.coveragePct > 0 ? "warn" : "neutral"}>
                 {fmtNum(overview.coveragePct, 1)}% terdanai
               </Badge>
@@ -57,11 +56,11 @@ export default async function ExpensesPage() {
           <CardContent className="space-y-2.5">
             <Progress value={Math.min(overview.coveragePct, 100)} label="Terdanai" />
             <div className="tnum flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-faint">
-              <span className="whitespace-nowrap">Terdanai {fmtIDR(overview.funded)}</span>
+              <span className="wrap-anywhere">Terdanai {fmtIDRExact(overview.funded)}</span>
               <span aria-hidden className="hidden sm:inline">·</span>
-              <span className="whitespace-nowrap">Terpakai {fmtIDR(overview.totalSpent)}</span>
+              <span className="wrap-anywhere">Terpakai {fmtIDRExact(overview.totalSpent)}</span>
               <span aria-hidden className="hidden sm:inline">·</span>
-              <span className="whitespace-nowrap">Target {fmtIDR(overview.planned)}</span>
+              <span className="wrap-anywhere">Target {fmtIDRExact(overview.planned)}</span>
             </div>
             <div>
               <Link

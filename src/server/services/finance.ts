@@ -7,7 +7,7 @@ import { audit } from "@/server/audit";
 import { D, Decimal } from "@/lib/money";
 import { DEBT_PERIODS_PER_YEAR, debtDateKey, debtSchedule, isRecurringDebt, splitDebtPayment, projectRepayment } from "@/lib/finance/debt";
 import type { DebtCreateInput, DebtTermsInput } from "@/lib/validation/finance";
-import { zonedPeriod } from "@/lib/dates";
+import { calendarDayStart, zonedPeriod } from "@/lib/dates";
 
 /** Reversals cancel the original entry in reports, including across date windows. */
 export async function effectiveFinancialTransactions(userId: string, db: Prisma.TransactionClient = prisma) {
@@ -26,48 +26,70 @@ export async function financialTotals(userId: string) {
 
 /* ───────────────────────── Budget & expenses ───────────────────────── */
 
-export async function ensureCurrentBudget(userId: string) {
-  const { start, end } = zonedPeriod("MONTHLY", new Date(), await userTimezone(userId));
-  const current = () => prisma.budget.findFirst({
-    where: { userId, periodStart: start, periodEnd: end, isActive: true },
-    include: { categories: { orderBy: { order: "asc" } } },
-  });
-  const budget = await current();
-  if (budget) return budget;
+type Month = { start: Date; end: Date };
+const budgetCategories = { categories: { orderBy: { order: "asc" } } } as const;
 
-  const prev = await prisma.budget.findFirst({
+export async function findMonthlyBudget(userId: string, { start, end }: Month, db: Prisma.TransactionClient = prisma) {
+  const where = { userId, isActive: true };
+  const exact = await db.budget.findFirst({
+    where: { ...where, periodStart: start, periodEnd: end }, include: budgetCategories,
+  });
+  if (exact) return exact;
+
+  // A monthly window from UTC or another timezone still contains this month's midpoint.
+  // ponytail: prefer an exact window; do not merge previously duplicated budgets without review.
+  const midpoint = new Date((start.getTime() + end.getTime()) / 2);
+  return db.budget.findFirst({
+    where: { ...where, periodStart: { lte: midpoint }, periodEnd: { gt: midpoint } },
+    orderBy: [{ periodStart: "desc" }, { id: "asc" }], include: budgetCategories,
+  });
+}
+
+async function previousBudgetCategories(userId: string, start: Date) {
+  const previous = await prisma.budget.findFirst({
     where: { userId, isActive: true, periodStart: { lt: start } },
     orderBy: { periodStart: "desc" },
-    include: { categories: { where: { isActive: true }, orderBy: { order: "asc" } } },
+    include: { categories: { where: { userId, isActive: true }, orderBy: { order: "asc" } } },
   });
+  return previous?.categories ?? [];
+}
+
+async function createMonthlyBudget(userId: string, month: Month, categories: Awaited<ReturnType<typeof previousBudgetCategories>>) {
   try {
     return await prisma.budget.create({
       data: {
         userId,
-        periodStart: start,
-        periodEnd: end,
-        categories: prev?.categories.length
-          ? { create: prev.categories.map((c, order) => ({ userId, name: c.name, plannedAmount: c.plannedAmount, order })) }
+        periodStart: month.start,
+        periodEnd: month.end,
+        categories: categories.length
+          ? { create: categories.map((c, order) => ({ userId, name: c.name, plannedAmount: c.plannedAmount, order })) }
           : undefined,
       },
-      include: { categories: { orderBy: { order: "asc" } } },
+      include: budgetCategories,
     });
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
-      const created = await current();
+      const created = await findMonthlyBudget(userId, month);
       if (created) return created;
     }
     throw error;
   }
 }
 
+export async function ensureCurrentBudget(userId: string, month?: Month) {
+  const current = month ?? zonedPeriod("MONTHLY", new Date(), await userTimezone(userId));
+  return await findMonthlyBudget(userId, current)
+    ?? createMonthlyBudget(userId, current, await previousBudgetCategories(userId, current.start));
+}
+
 export async function budgetOverview(userId: string) {
-  const budget = await ensureCurrentBudget(userId);
+  const month = zonedPeriod("MONTHLY", new Date(), await userTimezone(userId));
+  const budget = await ensureCurrentBudget(userId, month);
   const planned = budget.categories
     .filter((c) => c.isActive)
     .reduce((s, c) => s.add(D(c.plannedAmount)), new Decimal(0));
   const rows = (await effectiveFinancialTransactions(userId)).filter((r) =>
-    r.currency === "IDR" && r.occurredAt >= budget.periodStart && r.occurredAt < budget.periodEnd);
+    r.currency === "IDR" && r.occurredAt >= month.start && r.occurredAt < month.end);
   const spentByCat = new Map<string | null, Decimal>();
   for (const r of rows.filter((r) => r.kind === "EXPENSE" && !r.debtId)) {
     spentByCat.set(r.categoryId, (spentByCat.get(r.categoryId) ?? D(0)).plus(D(r.amount)));
@@ -87,6 +109,7 @@ export async function budgetOverview(userId: string) {
     .reduce((sum, r) => sum.plus(D(r.amount)), D(0));
   return {
     budget,
+    periodStart: month.start,
     planned,
     totalSpent,
     uncategorizedSpent,
@@ -97,15 +120,17 @@ export async function budgetOverview(userId: string) {
 }
 
 export async function listActiveBudgetCategories(userId: string) {
-  const { start, end } = zonedPeriod("MONTHLY", new Date(), await userTimezone(userId));
-  return prisma.expenseCategory.findMany({
-    where: { userId, isActive: true, budget: { userId, periodStart: start, periodEnd: end, isActive: true } },
-    orderBy: { order: "asc" },
-    select: { id: true, name: true },
-  });
+  const month = zonedPeriod("MONTHLY", new Date(), await userTimezone(userId));
+  let budget = await findMonthlyBudget(userId, month);
+  if (!budget) {
+    const carry = await previousBudgetCategories(userId, month.start);
+    if (!carry.length) return [];
+    budget = await createMonthlyBudget(userId, month, carry);
+  }
+  return budget.categories.filter((c) => c.userId === userId && c.isActive).map(({ id, name }) => ({ id, name }));
 }
 
-export async function addCategory(userId: string, name: string, plannedAmount: number, req?: Request) {
+export async function addCategory(userId: string, name: string, plannedAmount: number | string, req?: Request) {
   const budget = await ensureCurrentBudget(userId);
   const c = await prisma.expenseCategory.create({
     data: {
@@ -123,7 +148,7 @@ export async function addCategory(userId: string, name: string, plannedAmount: n
 export async function updateCategory(
   userId: string,
   id: string,
-  input: { name: string; plannedAmount: number },
+  input: { name: string; plannedAmount: number | string },
   req?: Request,
 ) {
   const existing = await prisma.expenseCategory.findFirst({ where: { id, userId, isActive: true } });
@@ -161,18 +186,27 @@ export async function removeCategory(userId: string, id: string, req?: Request) 
 
 export async function addFinancialTransaction(
   userId: string,
-  input: { kind: "INCOME" | "EXPENSE"; amount: number; currency?: string; description?: string; categoryId?: string; occurredAt?: string },
+  input: { kind: "INCOME" | "EXPENSE"; amount: number | string; currency?: string; description?: string; categoryId?: string; occurredAt?: string },
   req?: Request,
 ) {
   if (input.kind === "INCOME" && input.categoryId) {
     throw new ApiError(400, "Kategori kebutuhan hanya berlaku untuk pengeluaran");
   }
-  if (input.categoryId) {
-    const category = await prisma.expenseCategory.findFirst({ where: { id: input.categoryId, userId, isActive: true } });
-    if (!category) throw new ApiError(404, "Kategori tidak ditemukan");
-  }
   if (input.currency && input.currency !== "IDR") {
     throw new ApiError(400, "Transaksi keuangan pribadi menggunakan IDR; konversikan nilai aktual terlebih dahulu");
+  }
+  let occurredAt = input.occurredAt ? new Date(input.occurredAt) : new Date();
+  if (!Number.isFinite(occurredAt.getTime())) throw new ApiError(400, "Tanggal transaksi tidak valid");
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(input.occurredAt ?? "");
+  if (input.categoryId || dateOnly) {
+    const timezone = await userTimezone(userId);
+    if (dateOnly) occurredAt = calendarDayStart(occurredAt, timezone);
+    if (input.categoryId) {
+      const budget = await findMonthlyBudget(userId, zonedPeriod("MONTHLY", occurredAt, timezone));
+      if (!budget?.categories.some((c) => c.id === input.categoryId && c.userId === userId && c.isActive)) {
+        throw new ApiError(404, "Kategori tidak ditemukan untuk bulan transaksi");
+      }
+    }
   }
   const tx = await prisma.financialTransaction.create({
     data: {
@@ -182,7 +216,7 @@ export async function addFinancialTransaction(
       currency: input.currency ?? "IDR",
       description: input.description ?? null,
       categoryId: input.categoryId ?? null,
-      occurredAt: input.occurredAt ? new Date(input.occurredAt) : new Date(),
+      occurredAt,
     },
   });
   await audit({ userId, action: "create", entity: "FinancialTransaction", entityId: tx.id, after: input, req });
@@ -264,7 +298,7 @@ export async function listFinancialTransactions(userId: string, limit = 100) {
 
 /* ───────────────────────── Debts ───────────────────────── */
 
-export async function listDebts(userId: string) {
+export async function listDebts(userId: string, fullHistory = false) {
   const debts = await prisma.debt.findMany({
     where: { userId },
     orderBy: { createdAt: "asc" },
@@ -291,7 +325,7 @@ export async function listDebts(userId: string) {
     const active = annotated.filter((p) => !p.reversed);
     return {
       ...debt,
-      payments: active.length ? active.slice(0, 5) : annotated.slice(0, 5),
+      payments: fullHistory ? annotated : (active.length ? active : annotated).slice(0, 5),
       activePaymentsCount: active.length,
       canDelete: annotated.length === 0,
     };
@@ -376,7 +410,7 @@ export async function deleteDebt(userId: string, debtId: string, req?: Request) 
   return { deleted: true };
 }
 
-export async function reverseDebtPayment(userId: string, debtId: string, paymentId: string, req?: Request) {
+export async function reverseDebtPayment(userId: string, debtId: string, paymentId: string, req?: Request, cashflowId?: string) {
   const result = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${userId}))`;
     const debt = await tx.debt.findFirst({ where: { id: debtId, userId } });
@@ -387,24 +421,51 @@ export async function reverseDebtPayment(userId: string, debtId: string, payment
     const existingRev = await tx.debtPayment.findFirst({ where: { reversalOfId: paymentId } });
     if (existingRev) throw new ApiError(400, "Pembayaran ini sudah dibatalkan");
 
-    let linkedTx: { id: string; amount: Decimal; currency: string } | null | undefined;
+    const unclear = (details?: unknown) => new ApiError(409, "Pasangan arus kas pembayaran ini tidak dapat dipastikan; tinjau riwayat pembayaran sebelum membatalkan", details);
+    const source = {
+      userId, debtId, kind: "EXPENSE" as const, reversalOfId: null,
+      occurredAt: payment.paidAt, amount: payment.totalAmount,
+    };
+    let linkedTx;
     if (payment.financialTransactionId) {
-      linkedTx = await tx.financialTransaction.findFirst({
-        where: { id: payment.financialTransactionId, userId, debtId, kind: "EXPENSE" },
-      });
+      if (cashflowId && cashflowId !== payment.financialTransactionId) throw unclear();
+      linkedTx = await tx.financialTransaction.findFirst({ where: { ...source, id: payment.financialTransactionId } });
     } else {
-      // ponytail: payments created before the explicit link use their shared transaction timestamp.
-      const matches = await tx.financialTransaction.findMany({
-        where: {
-          userId, debtId, kind: "EXPENSE", occurredAt: payment.paidAt,
-          amount: payment.totalAmount, createdAt: payment.createdAt,
-        },
-        take: 2,
+      const matching = { ...source, createdAt: payment.createdAt };
+      const candidates = await tx.financialTransaction.findMany({
+        where: matching,
+        orderBy: { id: "asc" },
+        select: { id: true, description: true, currency: true, amount: true },
       });
-      if (matches.length === 1) linkedTx = matches[0];
+      const claimed = new Set((await tx.debtPayment.findMany({
+        where: { financialTransactionId: { in: candidates.map(({ id }) => id) } },
+        select: { financialTransactionId: true },
+      })).map(({ financialTransactionId }) => financialTransactionId));
+      const available = candidates.filter(({ id }) => !claimed.has(id));
+      // Do not offer a manual choice when the available descriptions do not distinguish the rows.
+      const labels = new Map<string, number>();
+      for (const { description } of available) if (description) labels.set(description, (labels.get(description) ?? 0) + 1);
+      const identifiable = available.length > 1 ? available.filter(({ description }) => description && labels.get(description) === 1) : [];
+      linkedTx = cashflowId ? identifiable.find(({ id }) => id === cashflowId) : available.length === 1 ? available[0] : undefined;
+      if (!linkedTx) throw unclear(cashflowId ? undefined : {
+        cashflowCandidates: identifiable.map(({ id, description, currency }) => ({ id, description, currency })),
+      });
+      if (!cashflowId && await tx.debtPayment.findFirst({
+        where: { id: { not: payment.id }, userId, debtId, paidAt: payment.paidAt, totalAmount: payment.totalAmount, createdAt: payment.createdAt, reversalOfId: null, financialTransactionId: null },
+        select: { id: true },
+      })) throw unclear();
     }
-    if (!linkedTx) throw new ApiError(409, "Transaksi arus kas untuk pembayaran ini tidak dapat dipastikan");
-    const cashflowReversal = await tx.financialTransaction.findFirst({ where: { userId, reversalOfId: linkedTx.id } });
+    if (!linkedTx) throw unclear();
+    const cashflowReversal = await tx.financialTransaction.findFirst({
+      where: { reversalOfId: linkedTx.id }, select: { userId: true, debtId: true, kind: true },
+    });
+    // Old standalone reversals were not linked to a debt. Never reuse a debt-side correction.
+    if (cashflowReversal && (cashflowReversal.userId !== userId || cashflowReversal.debtId || cashflowReversal.kind !== "REVERSAL")) {
+      throw unclear();
+    }
+    if (!payment.financialTransactionId) {
+      await tx.debtPayment.update({ where: { id: payment.id }, data: { financialTransactionId: linkedTx.id } });
+    }
 
     const reversal = await tx.debtPayment.create({
       data: {
@@ -452,7 +513,7 @@ export async function reverseDebtPayment(userId: string, debtId: string, payment
     return { debt: updatedDebt, reversal };
   });
 
-  await audit({ userId, action: "reverse", entity: "DebtPayment", entityId: paymentId, req });
+  await audit({ userId, action: "reverse", entity: "DebtPayment", entityId: paymentId, after: cashflowId ? { cashflowId } : undefined, req });
   return result;
 }
 

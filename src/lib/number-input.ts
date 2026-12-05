@@ -10,8 +10,7 @@ export function normalizeNumericInput(value: string, grouped = false) {
 export function parseIdrInput(raw: string) {
   const normalized = normalizeNumericInput(raw, true);
   if (normalized === undefined || !/^-?\d*(?:\.\d{0,2})?$/.test(normalized)) return null;
-  const num = Number(normalized);
-  return Number.isFinite(num) && D(num).eq(normalized) ? num : null;
+  return normalized;
 }
 
 export function formatLocalizedNumber(value: Decimal.Value) {

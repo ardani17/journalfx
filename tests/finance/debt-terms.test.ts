@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { debtSchedule, scheduledDebtDate } from "@/lib/finance/debt";
+import { debtSchedule, nextMonthlyDebtDate, scheduledDebtDate } from "@/lib/finance/debt";
 import { D } from "@/lib/money";
 import { debtPaymentSchema, debtSchema, debtTermsSchema } from "@/lib/validation/finance";
 import { debtProjection } from "@/server/services/finance";
@@ -55,5 +55,19 @@ describe("debt terms", () => {
     expect(scheduledDebtDate("yearly", "2024-02-29", "2027-03-01")).toBe("2028-02-29");
     expect(scheduledDebtDate("one_time", "2026-11-18", "2026-11-19")).toBe("2026-11-18");
     expect(scheduledDebtDate("yearly", null, "2026-11-19")).toBeNull();
+  });
+
+  it("keeps the same monthly occurrence across a month and year boundary", () => {
+    expect(nextMonthlyDebtDate(1, "2026-12-29")).toBe("2027-01-01");
+    expect(nextMonthlyDebtDate(1, "2027-01-01")).toBe("2027-01-01");
+    expect(nextMonthlyDebtDate(1, "2027-01-02")).toBe("2027-02-01");
+  });
+
+  it("clamps short months without shifting the next full month's due day", () => {
+    expect(nextMonthlyDebtDate(31, "2026-02-26")).toBe("2026-02-28");
+    expect(nextMonthlyDebtDate(31, "2028-02-28")).toBe("2028-02-29");
+    expect(nextMonthlyDebtDate(31, "2028-03-01")).toBe("2028-03-31");
+    expect(nextMonthlyDebtDate(31, "2028-04-30")).toBe("2028-04-30");
+    expect(nextMonthlyDebtDate(null, "2028-04-30")).toBeNull();
   });
 });

@@ -8,7 +8,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/field";
 import { Dialog, Progress } from "@/components/ui/misc";
-import { D, fmtIDR } from "@/lib/money";
+import { D, fmtIDRExact } from "@/lib/money";
 import { formatLocalizedNumber, parseIdrInput } from "@/lib/number-input";
 import { cn } from "@/lib/utils";
 
@@ -22,8 +22,7 @@ interface Cat {
 
 type CategoryDialogState = { mode: "add" } | { mode: "edit"; category: Cat } | null;
 
-const desktopGridCols =
-  "md:grid-cols-[minmax(0,1.5fr)_minmax(115px,0.9fr)_minmax(115px,0.9fr)_minmax(150px,1.1fr)_76px]";
+const desktopGridCols = "md:grid-cols-[minmax(0,1.5fr)_repeat(3,minmax(0,1fr))_76px]";
 
 export function BudgetClient({
   categories,
@@ -62,6 +61,7 @@ export function BudgetClient({
   }
 
   async function submit(url: string, method: string, close: () => void, body?: unknown) {
+    if (loading) return;
     setError(null);
     setLoading(true);
     try {
@@ -86,9 +86,9 @@ export function BudgetClient({
 
   function handleSaveCategory(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!catDialog) return;
+    if (!catDialog || loading) return;
     const amount = parseIdrInput(catAmount);
-    if (amount === null || amount < 0) {
+    if (amount === null || amount.startsWith("-")) {
       setError("Masukkan nominal bulanan IDR yang valid");
       return;
     }
@@ -115,7 +115,7 @@ export function BudgetClient({
   return (
     <>
       <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-        <h2 className="text-sm font-semibold">Rincian Kebutuhan Bulanan</h2>
+        <h2 id="budget-details" className="text-sm font-semibold">Rincian Kebutuhan Bulanan</h2>
         <div className="flex flex-wrap gap-2">
           <Link
             href="/finance/cashflow?catat=pengeluaran"
@@ -131,28 +131,28 @@ export function BudgetClient({
         </div>
       </div>
 
-      <Card className="overflow-hidden">
-        <CardContent className="p-0">
+      <Card>
+        <CardContent className="p-0" role="table" aria-labelledby="budget-details">
           <div
-            aria-hidden
+            role="row"
             className={cn(
-              "hidden border-b border-line bg-panel-2/60 px-4 py-2.5 text-[11px] font-medium uppercase tracking-wide text-faint md:grid md:items-center md:gap-3",
+              "sr-only rounded-t-[13px] border-b border-line bg-panel-2/60 text-[11px] font-medium uppercase tracking-wide text-faint md:not-sr-only md:grid md:items-center md:gap-3 md:px-4 md:py-2.5",
               desktopGridCols,
             )}
           >
-            <span>Kategori</span>
-            <span className="text-right">Terencana</span>
-            <span className="text-right">Terpakai</span>
-            <span>Progres</span>
-            <span className="sr-only">Tindakan</span>
+            <span role="columnheader">Kategori</span>
+            <span role="columnheader" className="text-right">Terencana</span>
+            <span role="columnheader" className="text-right">Terpakai</span>
+            <span role="columnheader">Progres</span>
+            <span role="columnheader" className="sr-only">Tindakan</span>
           </div>
 
           {!hasAnyRows ? (
-            <div className="px-4 py-10 text-center text-sm text-faint">
-              Belum ada kategori — tambahkan kebutuhan bulanan Anda.
+            <div role="row" className="px-4 py-10 text-center text-sm text-faint">
+              <div role="cell" aria-colspan={5}>Belum ada kategori — tambahkan kebutuhan bulanan Anda.</div>
             </div>
           ) : (
-            <div className="divide-y divide-line-soft">
+            <div role="rowgroup" className="divide-y divide-line-soft">
               {activeCategories.map((c) => {
                 const planned = D(c.plannedAmount);
                 const spent = D(c.spent);
@@ -161,42 +161,41 @@ export function BudgetClient({
                 return (
                   <div
                     key={c.id}
-                    role="group"
-                    aria-label={c.name}
+                    role="row"
                     className={cn(
-                      "grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-2 p-4 transition-colors hover:bg-panel-2/40 md:items-center md:gap-3 md:px-4 md:py-3",
+                      "grid grid-cols-2 gap-x-3 gap-y-2 p-4 transition-colors hover:bg-panel-2/40 md:items-center md:gap-3 md:px-4 md:py-3",
                       desktopGridCols,
                     )}
                   >
-                    <div className="col-start-1 row-start-1 min-w-0 self-center md:col-auto md:row-auto">
-                      <p className="break-words text-sm font-medium text-ink md:text-xs">{c.name}</p>
+                    <div role="rowheader" className="col-start-1 row-start-1 self-center md:col-auto md:row-auto">
+                      <p className="wrap-anywhere text-sm font-medium text-ink md:text-xs">{c.name}</p>
                     </div>
 
-                    <div className="col-start-1 row-start-2 min-w-0 md:col-auto md:row-auto md:text-right">
-                      <span className="block text-[10px] uppercase tracking-wide text-faint md:sr-only">Terencana</span>
-                      <span className="tnum text-xs text-ink">{fmtIDR(planned)}</span>
+                    <div role="cell" className="col-start-1 row-start-2 wrap-anywhere md:col-auto md:row-auto md:text-right">
+                      <span aria-hidden className="block text-[10px] uppercase tracking-wide text-faint md:hidden">Terencana</span>
+                      <span className="tnum text-xs text-ink">{fmtIDRExact(planned)}</span>
                     </div>
 
-                    <div className="col-start-2 row-start-2 text-right md:col-auto md:row-auto">
-                      <span className="block text-[10px] uppercase tracking-wide text-faint md:sr-only">Terpakai</span>
+                    <div role="cell" className="col-start-2 row-start-2 wrap-anywhere text-right md:col-auto md:row-auto">
+                      <span aria-hidden className="block text-[10px] uppercase tracking-wide text-faint md:hidden">Terpakai</span>
                       <span className={cn("tnum text-xs", overspent ? "font-semibold text-loss" : "text-ink")}>
-                        {fmtIDR(spent)}
+                        {fmtIDRExact(spent)}
                       </span>
                     </div>
 
-                    <div className="col-span-2 row-start-3 md:col-span-1 md:row-auto">
+                    <div role="cell" className="col-span-2 row-start-3 md:col-span-1 md:row-auto">
                       <div className="flex items-center gap-2.5">
                         <Progress
                           value={Math.min(pct, 100)}
                           tone={pct > 100 ? "loss" : undefined}
-                          className="h-1.5 flex-1 md:w-28 md:flex-none"
+                          className="h-1.5 min-w-0 flex-1 md:max-w-28"
                           label={c.name}
                         />
                         <span className="tnum shrink-0 text-[11px] text-faint">{pct.toFixed(0)}%</span>
                       </div>
                     </div>
 
-                    <div className="col-start-2 row-start-1 flex items-center justify-end gap-1 self-center md:col-auto md:row-auto">
+                    <div role="cell" className="col-start-2 row-start-1 flex items-center justify-end gap-1 self-center md:col-auto md:row-auto">
                       <Button
                         variant="ghost"
                         size="icon"
@@ -222,43 +221,43 @@ export function BudgetClient({
 
               {extraSpent.gt(0) ? (
                 <div
-                  role="group"
-                  aria-label="Pengeluaran tanpa kategori"
+                  role="row"
                   className={cn(
-                    "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 bg-panel-2/25 p-4 md:gap-3 md:px-4 md:py-2.5",
+                    "grid grid-cols-2 items-center gap-x-3 gap-y-1 bg-panel-2/25 p-4 md:gap-3 md:px-4 md:py-2.5",
                     desktopGridCols,
                   )}
                 >
-                  <div className="min-w-0">
+                  <div role="rowheader">
                     <p className="text-xs font-medium text-muted">Tanpa kategori / kategori nonaktif</p>
                   </div>
-                  <div className="hidden text-right text-xs text-faint md:block">—</div>
-                  <div className="text-right">
-                    <span className="block text-[10px] uppercase tracking-wide text-faint md:sr-only">Terpakai</span>
-                    <span className="tnum text-xs font-medium text-ink">{fmtIDR(extraSpent)}</span>
+                  <div role="cell" className="sr-only text-right text-xs text-faint md:not-sr-only">—</div>
+                  <div role="cell" className="wrap-anywhere text-right">
+                    <span aria-hidden className="block text-[10px] uppercase tracking-wide text-faint md:hidden">Terpakai</span>
+                    <span className="tnum text-xs font-medium text-ink">{fmtIDRExact(extraSpent)}</span>
                   </div>
-                  <div className="col-span-2 text-[11px] text-faint md:col-span-2">
+                  <div role="cell" aria-colspan={2} className="col-span-2 text-[11px] text-faint">
                     Tercatat di periode ini di luar kategori aktif
                   </div>
                 </div>
               ) : null}
 
               <div
+                role="row"
                 className={cn(
-                  "grid grid-cols-2 gap-x-3 gap-y-1.5 bg-primary/5 p-4 md:items-center md:gap-3 md:px-4 md:py-3",
+                  "grid grid-cols-2 gap-x-3 gap-y-1.5 rounded-b-[13px] bg-primary/5 p-4 md:items-center md:gap-3 md:px-4 md:py-3",
                   desktopGridCols,
                 )}
               >
-                <p className="col-span-2 text-xs font-bold text-ink md:col-span-1">Total</p>
-                <div className="min-w-0 md:text-right">
-                  <span className="block text-[10px] uppercase tracking-wide text-faint md:sr-only">Terencana</span>
-                  <span className="tnum text-xs font-bold text-primary">{fmtIDR(totalPlanned)}</span>
+                <p role="rowheader" className="col-span-2 text-xs font-bold text-ink md:col-span-1">Total</p>
+                <div role="cell" className="wrap-anywhere md:text-right">
+                  <span aria-hidden className="block text-[10px] uppercase tracking-wide text-faint md:hidden">Terencana</span>
+                  <span className="tnum text-xs font-bold text-primary">{fmtIDRExact(totalPlanned)}</span>
                 </div>
-                <div className="text-right">
-                  <span className="block text-[10px] uppercase tracking-wide text-faint md:sr-only">Terpakai</span>
-                  <span className="tnum text-xs font-bold text-ink">{fmtIDR(totalSpent)}</span>
+                <div role="cell" className="wrap-anywhere text-right">
+                  <span aria-hidden className="block text-[10px] uppercase tracking-wide text-faint md:hidden">Terpakai</span>
+                  <span className="tnum text-xs font-bold text-ink">{fmtIDRExact(totalSpent)}</span>
                 </div>
-                <div className="hidden md:col-span-2 md:block" />
+                <div role="cell" aria-colspan={2} className="sr-only">—</div>
               </div>
             </div>
           )}
@@ -267,6 +266,7 @@ export function BudgetClient({
 
       <Dialog
         open={catDialog !== null}
+        dismissible={!loading}
         onClose={() => setCatDialog(null)}
         title={catDialog?.mode === "edit" ? "Edit Kategori Kebutuhan" : "Tambah Kategori Kebutuhan"}
       >
@@ -282,6 +282,7 @@ export function BudgetClient({
               minLength={2}
               maxLength={60}
               value={catName}
+              disabled={loading}
               onChange={(e) => setCatName(e.target.value)}
               placeholder="cth. Kebutuhan Dapur"
             />
@@ -295,17 +296,18 @@ export function BudgetClient({
               maxLength={24}
               required
               value={catAmount}
+              disabled={loading}
               placeholder="cth. 3.000.000"
               onChange={(e) => setCatAmount(e.target.value)}
               onBlur={() => {
                 const parsed = parseIdrInput(catAmount);
-                if (parsed !== null && parsed >= 0) setCatAmount(formatLocalizedNumber(parsed));
+                if (parsed !== null && !parsed.startsWith("-")) setCatAmount(formatLocalizedNumber(parsed));
               }}
             />
           </Field>
           {catDialog !== null && error ? <p className="text-xs text-loss" role="alert">{error}</p> : null}
           <div className="flex justify-end gap-2 pt-1">
-            <Button variant="secondary" type="button" onClick={() => setCatDialog(null)}>Batal</Button>
+            <Button variant="secondary" type="button" disabled={loading} onClick={() => setCatDialog(null)}>Batal</Button>
             <Button type="submit" disabled={loading}>{loading ? "Menyimpan…" : "Simpan"}</Button>
           </div>
         </form>
@@ -313,6 +315,7 @@ export function BudgetClient({
 
       <Dialog
         open={deleteTarget !== null}
+        dismissible={!loading}
         onClose={() => setDeleteTarget(null)}
         title="Hapus Kategori Kebutuhan"
       >
@@ -326,7 +329,7 @@ export function BudgetClient({
             </p>
             {error ? <p className="text-xs text-loss" role="alert">{error}</p> : null}
             <div className="flex justify-end gap-2 pt-1">
-              <Button variant="secondary" type="button" onClick={() => setDeleteTarget(null)}>Batal</Button>
+              <Button variant="secondary" type="button" disabled={loading} onClick={() => setDeleteTarget(null)}>Batal</Button>
               <Button
                 variant="danger"
                 type="button"

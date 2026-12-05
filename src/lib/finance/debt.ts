@@ -36,6 +36,19 @@ export function scheduledDebtDate(schedule: DebtSchedule, firstDate: string | nu
   return thisYear >= today ? thisYear : anniversary(year + 1);
 }
 
+/** Use the last day of a short month without changing the configured due day. */
+export function nextMonthlyDebtDate(dueDay: number | null, today: string): string | null {
+  if (dueDay === null || !Number.isInteger(dueDay) || dueDay < 1 || dueDay > 31) return null;
+  const occurrence = (offset: number) => {
+    const due = new Date(today);
+    due.setUTCMonth(due.getUTCMonth() + offset + 1, 0);
+    due.setUTCDate(Math.min(dueDay, due.getUTCDate()));
+    return due.toISOString().slice(0, 10);
+  };
+  const thisMonth = occurrence(0);
+  return thisMonth >= today ? thisMonth : occurrence(1);
+}
+
 /**
  * Debt repayment math — principal, interest and fees kept separate.
  * Only the principal portion reduces principalRemaining (PRD acceptance).

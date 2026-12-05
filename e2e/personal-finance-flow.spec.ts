@@ -70,7 +70,7 @@ test("personal finance menus (/expenses, /debts, /finance/cashflow) work end-to-
     await catDialog.getByLabel("Nama Kategori").fill("Kebutuhan Rumah");
     await catDialog.getByLabel("Nominal Bulanan (IDR)").fill("3000000");
     await catDialog.getByRole("button", { name: "Simpan" }).click();
-    await expect(page.getByRole("group", { name: "Kebutuhan Rumah" })).toBeVisible();
+    await expect(page.getByRole("rowheader", { name: "Kebutuhan Rumah" })).toBeVisible();
     await checkNoHorizontalOverflow(page, 1440);
 
     // 2. Navigate to /finance/cashflow via FinanceTabs: verify single transaction input & round numbers work
@@ -160,8 +160,13 @@ test("personal finance menus (/expenses, /debts, /finance/cashflow) work end-to-
     // Edit terms/creditor
     await page.getByRole("button", { name: "Edit Ketentuan" }).click();
     const editDebtDialog = page.getByRole("dialog", { name: "Edit Ketentuan Hutang" });
+    const debtName = editDebtDialog.getByLabel("Nama", { exact: true });
+    await debtName.fill("   ");
     await editDebtDialog.getByLabel("Kreditor").fill("Bank B");
     await editDebtDialog.getByLabel("Tanggal Jatuh Tempo Bulanan (1–31)").fill("20");
+    await editDebtDialog.getByRole("button", { name: "Simpan" }).click();
+    await expect(editDebtDialog.getByRole("alert")).toHaveText("Nama hutang minimal 2 karakter");
+    await debtName.fill("Pinjaman Modal");
     await editDebtDialog.getByRole("button", { name: "Simpan" }).click();
     await expect(editDebtDialog).toBeHidden();
     await expect(page.getByText("· Bank B")).toBeVisible();
@@ -206,6 +211,22 @@ test("personal finance menus (/expenses, /debts, /finance/cashflow) work end-to-
     await expect(page.locator("tr", { hasText: "Pembatalan pembayaran hutang: Pinjaman Modal" })).toContainText("+Rp550.000");
     await expect(page.getByText("Rp3.800.000").first()).toBeVisible();
 
+    // Six active payments and an older reversal must all be reachable without expanding by default.
+    const { id: debtId } = await prisma.debt.findFirstOrThrow({ where: { userId: owner.id, name: "Pinjaman Modal" } });
+    for (const totalAmount of [10_000, 20_000, 30_000, 40_000, 50_000, 60_000]) {
+      const response = await page.request.post(`/api/debts/${debtId}/payments`, { data: { totalAmount } });
+      expect(response.status()).toBe(201);
+    }
+    await page.goto("/debts");
+    const history = page.locator("summary").filter({ hasText: "Riwayat pembayaran lainnya" });
+    const reverseButtons = page.getByRole("button", { name: /Batalkan pembayaran/i });
+    await expect(history).toHaveText("Riwayat pembayaran lainnya (4)");
+    await expect(reverseButtons).toHaveCount(3);
+    await expect(page.getByText("Dibatalkan", { exact: true })).toBeHidden();
+    await history.press("Enter");
+    await expect(reverseButtons).toHaveCount(6);
+    await expect(page.getByText("Dibatalkan", { exact: true })).toBeVisible();
+
     // 4. Mobile viewports 390x844 and 360x800 across all 3 pages (no horizontal overflow)
     for (const width of [390, 360]) {
       await page.setViewportSize({ width, height: 844 });
@@ -223,7 +244,10 @@ test("personal finance menus (/expenses, /debts, /finance/cashflow) work end-to-
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
   } finally {
-    await prisma.exchangeRate.deleteMany({ where: { id: rateId } });
-    await prisma.user.deleteMany({ where: { id: owner.id } });
+    await prisma.$transaction([
+      prisma.exchangeRate.deleteMany({ where: { id: rateId } }),
+      prisma.auditLog.deleteMany({ where: { userId: owner.id } }),
+      prisma.user.deleteMany({ where: { id: owner.id } }),
+    ]);
   }
 });
