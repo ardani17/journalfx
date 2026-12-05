@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/server/db";
-import { createDebt, listDebts, payDebt, serializeDebt, updateDebtTerms } from "@/server/services/finance";
+import { createDebt, deleteDebt, ensureCurrentBudget, financialTotals, listDebts, payDebt, reverseDebtPayment, serializeDebt, updateDebtTerms } from "@/server/services/finance";
 import { markAllRead, refreshNotifications } from "@/server/services/reviews";
 
 vi.mock("@/server/services/risk", () => ({ riskStatus: async () => ({ breaches: [] }) }));
@@ -33,6 +33,13 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("PostgreSQL debt terms", () =>
     fixtureIds.push(user.id);
     return user.id;
   }
+
+  it("reuses the same monthly budget across concurrent first visits", async () => {
+    const userId = await newOwner();
+    const budgets = await Promise.all(Array.from({ length: 4 }, () => ensureCurrentBudget(userId)));
+    expect(new Set(budgets.map(({ id }) => id)).size).toBe(1);
+    expect(await prisma.budget.count({ where: { userId } })).toBe(1);
+  });
 
   it("records a flexible interest-free debt from partial payment through payoff", async () => {
     const userId = await newOwner();
@@ -67,6 +74,11 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("PostgreSQL debt terms", () =>
     expect(stored?.principalOriginal.toString()).toBe("3000");
     expect(stored?.principalRemaining.toString()).toBe("2000");
     expect(stored?.payments.map((entry) => entry.id)).toEqual([payment.id]);
+
+    const legacyWeekly = await createDebt(userId, { name: "Mingguan lama", principalOriginal: 3000, installmentFreq: "weekly", dueDay: 17 });
+    expect(await updateDebtTerms(userId, legacyWeekly.id, {
+      repaymentMode: "recurring", installmentFreq: "weekly", interestRate: null, creditor: "Kreditor baru",
+    })).toMatchObject({ dueDay: 17, creditor: "Kreditor baru" });
   });
 
   it("reminds only for active dated obligations in the local window, once per occurrence", async () => {
@@ -91,5 +103,42 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("PostgreSQL debt terms", () =>
     const reminders = await prisma.notification.findMany({ where: { userId, kind: "debt" } });
     expect(reminders.map(({ link }) => link).sort()).toEqual([`/debts#debt-${once.id}`, `/debts#debt-${yearly.id}`].sort());
     expect(reminders.every(({ readAt }) => readAt !== null)).toBe(true);
+  });
+
+  it("reminds about a monthly due day without an installment amount", async () => {
+    const userId = await newOwner();
+    await createDebt(userId, { name: "Cicilan bulanan", principalOriginal: 3000, repaymentMode: "recurring", installmentFreq: "monthly", dueDay: 15 });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-13T00:00:00Z"));
+    await refreshNotifications(userId);
+    expect(await prisma.notification.count({ where: { userId, kind: "debt" } })).toBe(1);
+  });
+
+  it("reverses the exact cashflow entry and preserves debt payment history", async () => {
+    const [userId, otherId] = await Promise.all([newOwner(), newOwner()]);
+    const debt = await createDebt(userId, { name: "Pinjaman Uji", principalOriginal: 1_000_000, repaymentMode: "flexible", interestRate: 0 });
+    const input = { totalAmount: 500_000, interestPortion: 0, feePortion: 0, paidAt: "2026-12-01" };
+    const partial = await payDebt(userId, debt.id, input);
+    const payoff = await payDebt(userId, debt.id, input);
+    expect(payoff.debt.status).toBe("PAID");
+
+    await expect(reverseDebtPayment(otherId, debt.id, partial.payment.id)).rejects.toMatchObject({ status: 404 });
+    await expect(deleteDebt(userId, debt.id)).rejects.toMatchObject({ status: 400 });
+    expect((await financialTotals(userId)).expense.toNumber()).toBe(1_000_000);
+
+    const revPartial = await reverseDebtPayment(userId, debt.id, partial.payment.id);
+    expect(revPartial.debt.status).toBe("ACTIVE");
+    expect(revPartial.debt.principalRemaining.toNumber()).toBe(500_000);
+    expect((await financialTotals(userId)).expense.toNumber()).toBe(500_000);
+    expect(await prisma.financialTransaction.findFirst({ where: { userId, kind: "REVERSAL" } }))
+      .toMatchObject({ reversalOfId: partial.payment.financialTransactionId });
+
+    expect((await listDebts(userId))[0]?.payments.map(({ id }) => id)).toEqual([payoff.payment.id]);
+    const revPayoff = await reverseDebtPayment(userId, debt.id, payoff.payment.id);
+    expect(revPayoff.debt.principalRemaining.toNumber()).toBe(1_000_000);
+    expect((await financialTotals(userId)).expense.toNumber()).toBe(0);
+
+    await expect(deleteDebt(userId, debt.id)).rejects.toMatchObject({ status: 400 });
+    expect(await prisma.debtPayment.count({ where: { debtId: debt.id } })).toBe(4);
   });
 });

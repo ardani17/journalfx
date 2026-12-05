@@ -344,7 +344,7 @@ export async function refreshNotifications(userId: string) {
       continue;
     }
     if (schedule === "flexible") continue;
-    if (d.dueDay && d.installmentAmount) {
+    if (d.dueDay && (schedule === "monthly" || d.installmentAmount)) {
       const dayOfMonth = localToday.getUTCDate();
       const dueIn = d.dueDay - dayOfMonth;
       if (dueIn >= 0 && dueIn <= 3) {

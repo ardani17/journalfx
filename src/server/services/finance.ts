@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Prisma } from "@/generated/prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 import { userTimezone } from "./time";
 import { prisma } from "@/server/db";
 import { ApiError } from "@/lib/api";
@@ -28,37 +28,37 @@ export async function financialTotals(userId: string) {
 
 export async function ensureCurrentBudget(userId: string) {
   const { start, end } = zonedPeriod("MONTHLY", new Date(), await userTimezone(userId));
-  let budget = await prisma.budget.findFirst({
+  const current = () => prisma.budget.findFirst({
     where: { userId, periodStart: start, periodEnd: end, isActive: true },
     include: { categories: { orderBy: { order: "asc" } } },
   });
-  if (!budget) {
-    // carry categories from the most recent budget, planned amounts unchanged
-    const prev = await prisma.budget.findFirst({
-      where: { userId, isActive: true },
-      orderBy: { periodStart: "desc" },
-      include: { categories: { orderBy: { order: "asc" } } },
-    });
-    budget = await prisma.budget.create({
+  const budget = await current();
+  if (budget) return budget;
+
+  const prev = await prisma.budget.findFirst({
+    where: { userId, isActive: true, periodStart: { lt: start } },
+    orderBy: { periodStart: "desc" },
+    include: { categories: { where: { isActive: true }, orderBy: { order: "asc" } } },
+  });
+  try {
+    return await prisma.budget.create({
       data: {
         userId,
         periodStart: start,
         periodEnd: end,
-        categories: prev
-          ? {
-              create: prev.categories.map((c) => ({
-                userId,
-                name: c.name,
-                plannedAmount: c.plannedAmount,
-                order: c.order,
-              })),
-            }
+        categories: prev?.categories.length
+          ? { create: prev.categories.map((c, order) => ({ userId, name: c.name, plannedAmount: c.plannedAmount, order })) }
           : undefined,
       },
       include: { categories: { orderBy: { order: "asc" } } },
     });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      const created = await current();
+      if (created) return created;
+    }
+    throw error;
   }
-  return budget;
 }
 
 export async function budgetOverview(userId: string) {
@@ -73,6 +73,14 @@ export async function budgetOverview(userId: string) {
     spentByCat.set(r.categoryId, (spentByCat.get(r.categoryId) ?? D(0)).plus(D(r.amount)));
   }
   const totalSpent = [...spentByCat.values()].reduce((s, v) => s.add(v), new Decimal(0));
+  const categories = budget.categories.map((c) => ({
+    ...c,
+    spent: spentByCat.get(c.id) ?? new Decimal(0),
+  }));
+  const categorizedActiveSpent = categories
+    .filter((c) => c.isActive)
+    .reduce((s, c) => s.add(c.spent), new Decimal(0));
+  const uncategorizedSpent = Decimal.max(totalSpent.minus(categorizedActiveSpent), 0);
   const livingBuckets = await prisma.financialBucket.findMany({ where: { userId, kind: "LIVING" }, select: { id: true } });
   const livingIds = new Set(livingBuckets.map((b) => b.id));
   const funded = rows.filter((r) => r.kind === "ALLOCATION" && r.bucketId && livingIds.has(r.bucketId))
@@ -81,13 +89,20 @@ export async function budgetOverview(userId: string) {
     budget,
     planned,
     totalSpent,
+    uncategorizedSpent,
     funded,
     coveragePct: planned.isZero() ? 0 : Number(funded.div(planned).times(100).toFixed(1)),
-    categories: budget.categories.map((c) => ({
-      ...c,
-      spent: spentByCat.get(c.id) ?? new Decimal(0),
-    })),
+    categories,
   };
+}
+
+export async function listActiveBudgetCategories(userId: string) {
+  const { start, end } = zonedPeriod("MONTHLY", new Date(), await userTimezone(userId));
+  return prisma.expenseCategory.findMany({
+    where: { userId, isActive: true, budget: { userId, periodStart: start, periodEnd: end, isActive: true } },
+    orderBy: { order: "asc" },
+    select: { id: true, name: true },
+  });
 }
 
 export async function addCategory(userId: string, name: string, plannedAmount: number, req?: Request) {
@@ -105,6 +120,38 @@ export async function addCategory(userId: string, name: string, plannedAmount: n
   return c;
 }
 
+export async function updateCategory(
+  userId: string,
+  id: string,
+  input: { name: string; plannedAmount: number },
+  req?: Request,
+) {
+  const existing = await prisma.expenseCategory.findFirst({ where: { id, userId, isActive: true } });
+  if (!existing) throw new ApiError(404, "Kategori tidak ditemukan");
+  const updated = await prisma.expenseCategory.update({
+    where: { id, userId, isActive: true },
+    data: {
+      name: input.name,
+      plannedAmount: new Decimal(input.plannedAmount),
+    },
+  }).catch((error: unknown) => {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
+      throw new ApiError(404, "Kategori tidak ditemukan");
+    }
+    throw error;
+  });
+  await audit({
+    userId,
+    action: "update",
+    entity: "ExpenseCategory",
+    entityId: existing.id,
+    before: { name: existing.name, plannedAmount: existing.plannedAmount.toString() },
+    after: { name: updated.name, plannedAmount: updated.plannedAmount.toString() },
+    req,
+  });
+  return updated;
+}
+
 export async function removeCategory(userId: string, id: string, req?: Request) {
   const c = await prisma.expenseCategory.findFirst({ where: { id, userId } });
   if (!c) throw new ApiError(404, "Kategori tidak ditemukan");
@@ -117,6 +164,9 @@ export async function addFinancialTransaction(
   input: { kind: "INCOME" | "EXPENSE"; amount: number; currency?: string; description?: string; categoryId?: string; occurredAt?: string },
   req?: Request,
 ) {
+  if (input.kind === "INCOME" && input.categoryId) {
+    throw new ApiError(400, "Kategori kebutuhan hanya berlaku untuk pengeluaran");
+  }
   if (input.categoryId) {
     const category = await prisma.expenseCategory.findFirst({ where: { id: input.categoryId, userId, isActive: true } });
     if (!category) throw new ApiError(404, "Kategori tidak ditemukan");
@@ -140,24 +190,29 @@ export async function addFinancialTransaction(
 }
 
 export async function reverseFinancialTransaction(userId: string, id: string, req?: Request) {
-  const t = await prisma.financialTransaction.findFirst({ where: { id, userId } });
-  if (!t) throw new ApiError(404, "Transaksi tidak ditemukan");
-  if (t.debtId || t.withdrawalId || t.kind === "ALLOCATION") {
-    throw new ApiError(400, "Transaksi terhubung memerlukan koreksi pada sumbernya agar ledger tetap konsisten");
-  }
-  if (t.reversalOfId) throw new ApiError(400, "Baris reversal tidak dapat dibalik lagi");
-  const dup = await prisma.financialTransaction.findFirst({ where: { reversalOfId: id } });
-  if (dup) throw new ApiError(400, "Transaksi sudah dibatalkan");
-  const rev = await prisma.financialTransaction.create({
-    data: {
-      userId,
-      kind: "REVERSAL",
-      amount: D(t.amount).neg(),
-      currency: t.currency,
-      occurredAt: new Date(),
-      description: `Pembatalan: ${t.description ?? t.id}`,
-      reversalOfId: t.id,
-    },
+  const rev = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${userId}))`;
+    const t = await tx.financialTransaction.findFirst({ where: { id, userId } });
+    if (!t) throw new ApiError(404, "Transaksi tidak ditemukan");
+    if (t.debtId || t.withdrawalId || t.kind === "ALLOCATION") {
+      throw new ApiError(400, "Transaksi terhubung memerlukan koreksi pada sumbernya agar ledger tetap konsisten");
+    }
+    if (t.reversalOfId) throw new ApiError(400, "Baris reversal tidak dapat dibalik lagi");
+    const dup = await tx.financialTransaction.findFirst({ where: { reversalOfId: id } });
+    if (dup) throw new ApiError(400, "Transaksi sudah dibatalkan");
+    // +amount cancels EXPENSE; -amount cancels INCOME
+    const signedAmount = t.kind === "EXPENSE" ? D(t.amount).abs() : D(t.amount).abs().neg();
+    return tx.financialTransaction.create({
+      data: {
+        userId,
+        kind: "REVERSAL",
+        amount: signedAmount,
+        currency: t.currency,
+        occurredAt: new Date(),
+        description: `Pembatalan: ${t.description ?? t.id}`,
+        reversalOfId: t.id,
+      },
+    });
   });
   await audit({ userId, action: "reverse", entity: "FinancialTransaction", entityId: id, req });
   return rev;
@@ -170,20 +225,76 @@ export async function listFinancialTransactions(userId: string, limit = 100) {
     take: limit,
     include: { category: { select: { name: true } } },
   });
-  const reversals = await prisma.financialTransaction.findMany({
-    where: { userId, reversalOfId: { in: rows.map((r) => r.id) } }, select: { reversalOfId: true },
-  });
+  const rowIds = rows.map((r) => r.id);
+  const reversalTargetIds = [...new Set(rows.flatMap((r) => (r.reversalOfId ? [r.reversalOfId] : [])))];
+  const bucketIds = [...new Set(rows.flatMap((r) => (r.bucketId ? [r.bucketId] : [])))];
+
+  const [reversals, targets, buckets] = await Promise.all([
+    rowIds.length > 0
+      ? prisma.financialTransaction.findMany({
+          where: { userId, reversalOfId: { in: rowIds } },
+          select: { reversalOfId: true },
+        })
+      : Promise.resolve([]),
+    reversalTargetIds.length > 0
+      ? prisma.financialTransaction.findMany({
+          where: { userId, id: { in: reversalTargetIds } },
+          select: { id: true, kind: true },
+        })
+      : Promise.resolve([]),
+    bucketIds.length > 0
+      ? prisma.financialBucket.findMany({
+          where: { userId, id: { in: bucketIds } },
+          select: { id: true, name: true },
+        })
+      : Promise.resolve([]),
+  ]);
+
   const reversed = new Set(reversals.map((r) => r.reversalOfId));
-  return rows.map((r) => ({ ...r, reversed: reversed.has(r.id) }));
+  const targetKindMap = new Map(targets.map((t) => [t.id, t.kind]));
+  const bucketNameMap = new Map(buckets.map((b) => [b.id, b.name]));
+
+  return rows.map((r) => ({
+    ...r,
+    reversed: reversed.has(r.id),
+    reversedKind: r.reversalOfId ? (targetKindMap.get(r.reversalOfId) ?? null) : null,
+    bucketName: r.bucketId ? (bucketNameMap.get(r.bucketId) ?? null) : null,
+  }));
 }
 
 /* ───────────────────────── Debts ───────────────────────── */
 
 export async function listDebts(userId: string) {
-  return prisma.debt.findMany({
+  const debts = await prisma.debt.findMany({
     where: { userId },
     orderBy: { createdAt: "asc" },
-    include: { payments: { orderBy: { paidAt: "desc" }, take: 5 } },
+    include: {
+      payments: {
+        where: { userId, reversalOfId: null },
+        orderBy: [{ paidAt: "desc" }, { createdAt: "desc" }, { id: "desc" }],
+      },
+    },
+  });
+  const allPaymentIds = debts.flatMap((d) => d.payments.map((p) => p.id));
+  const reversals = allPaymentIds.length > 0
+    ? await prisma.debtPayment.findMany({
+        where: { userId, reversalOfId: { in: allPaymentIds } },
+        select: { reversalOfId: true },
+      })
+    : [];
+  const reversedIds = new Set(reversals.map((r) => r.reversalOfId));
+  return debts.map((debt) => {
+    const annotated = debt.payments.map((payment) => ({
+      ...payment,
+      reversed: reversedIds.has(payment.id),
+    }));
+    const active = annotated.filter((p) => !p.reversed);
+    return {
+      ...debt,
+      payments: active.length ? active.slice(0, 5) : annotated.slice(0, 5),
+      activePaymentsCount: active.length,
+      canDelete: annotated.length === 0,
+    };
   });
 }
 
@@ -228,14 +339,121 @@ export async function updateDebtTerms(userId: string, debtId: string, input: Deb
     const keepsDueDay = input.repaymentMode === "recurring"
       && (input.installmentFreq === "weekly" || input.installmentFreq === "monthly")
       && input.installmentFreq === debtSchedule(debt);
+    const nextDueDay = input.dueDay !== undefined
+      ? (input.repaymentMode === "recurring" && input.installmentFreq === "monthly" ? input.dueDay : null)
+      : (keepsDueDay ? debt.dueDay : null);
+
     return tx.debt.update({
       where: { id: debtId, userId },
-      data: { ...debtTermsData(input), dueDay: keepsDueDay ? debt.dueDay : null },
+      data: {
+        ...debtTermsData(input),
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.creditor !== undefined ? { creditor: input.creditor } : {}),
+        ...(input.notes !== undefined ? { notes: input.notes } : {}),
+        dueDay: nextDueDay,
+      },
     });
   });
 
   await audit({ userId, action: "update", entity: "Debt", entityId: debtId, after: input, req });
   return updated;
+}
+
+export async function deleteDebt(userId: string, debtId: string, req?: Request) {
+  await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${userId}))`;
+    const debt = await tx.debt.findFirst({
+      where: { id: debtId, userId },
+      include: { payments: { select: { id: true }, take: 1 } },
+    });
+    if (!debt) throw new ApiError(404, "Hutang tidak ditemukan");
+    if (debt.payments.length > 0) {
+      throw new ApiError(400, "Hutang dengan riwayat pembayaran tidak dapat dihapus");
+    }
+    await tx.debt.delete({ where: { id: debtId } });
+  });
+  await audit({ userId, action: "delete", entity: "Debt", entityId: debtId, req });
+  return { deleted: true };
+}
+
+export async function reverseDebtPayment(userId: string, debtId: string, paymentId: string, req?: Request) {
+  const result = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${userId}))`;
+    const debt = await tx.debt.findFirst({ where: { id: debtId, userId } });
+    if (!debt) throw new ApiError(404, "Hutang tidak ditemukan");
+    const payment = await tx.debtPayment.findFirst({ where: { id: paymentId, debtId, userId } });
+    if (!payment) throw new ApiError(404, "Pembayaran hutang tidak ditemukan");
+    if (payment.reversalOfId) throw new ApiError(400, "Baris pembatalan tidak dapat dibalik lagi");
+    const existingRev = await tx.debtPayment.findFirst({ where: { reversalOfId: paymentId } });
+    if (existingRev) throw new ApiError(400, "Pembayaran ini sudah dibatalkan");
+
+    let linkedTx: { id: string; amount: Decimal; currency: string } | null | undefined;
+    if (payment.financialTransactionId) {
+      linkedTx = await tx.financialTransaction.findFirst({
+        where: { id: payment.financialTransactionId, userId, debtId, kind: "EXPENSE" },
+      });
+    } else {
+      // ponytail: payments created before the explicit link use their shared transaction timestamp.
+      const matches = await tx.financialTransaction.findMany({
+        where: {
+          userId, debtId, kind: "EXPENSE", occurredAt: payment.paidAt,
+          amount: payment.totalAmount, createdAt: payment.createdAt,
+        },
+        take: 2,
+      });
+      if (matches.length === 1) linkedTx = matches[0];
+    }
+    if (!linkedTx) throw new ApiError(409, "Transaksi arus kas untuk pembayaran ini tidak dapat dipastikan");
+    const cashflowReversal = await tx.financialTransaction.findFirst({ where: { userId, reversalOfId: linkedTx.id } });
+
+    const reversal = await tx.debtPayment.create({
+      data: {
+        userId,
+        debtId,
+        paidAt: new Date(),
+        totalAmount: D(payment.totalAmount).neg(),
+        interestPortion: D(payment.interestPortion).neg(),
+        feePortion: D(payment.feePortion).neg(),
+        principalPortion: D(payment.principalPortion).neg(),
+        note: `Pembatalan pembayaran ${payment.id.slice(-6)}`,
+        reversalOfId: payment.id,
+      },
+    });
+
+    const restoredRemaining = Decimal.min(
+      D(debt.principalOriginal),
+      D(debt.principalRemaining).plus(D(payment.principalPortion)),
+    );
+    const stillPaid = restoredRemaining.lte(0);
+    const updatedDebt = await tx.debt.update({
+      where: { id: debtId },
+      data: {
+        principalRemaining: restoredRemaining,
+        status: stillPaid ? "PAID" : "ACTIVE",
+        paidOffAt: stillPaid ? debt.paidOffAt : null,
+      },
+    });
+
+    if (!cashflowReversal) {
+      await tx.financialTransaction.create({
+        data: {
+          userId,
+          kind: "REVERSAL",
+          amount: D(linkedTx.amount).abs(),
+          currency: linkedTx.currency,
+          occurredAt: reversal.paidAt,
+          description: `Pembatalan pembayaran hutang: ${debt.name}`,
+          debtId,
+          reversalOfId: linkedTx.id,
+        },
+      });
+    }
+
+    return { debt: updatedDebt, reversal };
+  });
+
+  await audit({ userId, action: "reverse", entity: "DebtPayment", entityId: paymentId, req });
+  return result;
 }
 
 export async function payDebt(
@@ -266,11 +484,23 @@ export async function payDebt(
       principalRemaining: debt.principalRemaining,
     });
 
+    const paidAt = input.paidAt ? new Date(input.paidAt) : new Date();
+    const cashflow = await tx.financialTransaction.create({
+      data: {
+        userId,
+        kind: "EXPENSE",
+        amount: split.totalAmount,
+        description: `Pembayaran hutang: ${debt.name}`,
+        debtId,
+        occurredAt: paidAt,
+      },
+    });
     const payment = await tx.debtPayment.create({
       data: {
         userId,
         debtId,
-        paidAt: input.paidAt ? new Date(input.paidAt) : new Date(),
+        paidAt,
+        financialTransactionId: cashflow.id,
         totalAmount: split.totalAmount,
         interestPortion: split.interestPortion,
         feePortion: split.feePortion,
@@ -284,17 +514,6 @@ export async function payDebt(
         principalRemaining: split.remainingAfter,
         status: split.paidOff ? "PAID" : "ACTIVE",
         paidOffAt: split.paidOff ? new Date() : null,
-      },
-    });
-    // optional linkage into cashflow (EXPENSE) when paid from tracked funds
-    await tx.financialTransaction.create({
-      data: {
-        userId,
-        kind: "EXPENSE",
-        amount: split.totalAmount,
-        description: `Pembayaran hutang: ${debt.name}`,
-        debtId,
-        occurredAt: payment.paidAt,
       },
     });
     return { payment, debt: updated };
