@@ -25,22 +25,29 @@ export const wdCompleteSchema = z.object({
   note: z.string().trim().max(300).optional(),
 });
 
+const isDebtMoney = (value: number) => D(value).decimalPlaces() <= 2 && Number.isSafeInteger(D(value).times(100).toNumber());
+const moneyPrecision = "Nominal harus dalam rentang yang didukung dan maksimal dua desimal";
+
 export const categorySchema = z.object({
   name: z.string().trim().min(2, "Nama kategori minimal 2 karakter").max(60),
-  plannedAmount: z.coerce.number().min(0),
+  plannedAmount: z.coerce.number().min(0, "Nominal tidak boleh negatif").refine(isDebtMoney, moneyPrecision),
+});
+
+export const categoryUpdateSchema = categorySchema.extend({
+  id: z.string().trim().min(1, "ID kategori wajib diisi"),
 });
 
 export const financialTxSchema = z.object({
   kind: z.enum(["INCOME", "EXPENSE"]),
-  amount: z.coerce.number().positive(),
+  amount: z.coerce.number().positive("Jumlah harus lebih dari 0").refine(isDebtMoney, moneyPrecision),
   currency: z.string().length(3).default("IDR"),
   description: z.string().trim().max(200).optional(),
-  categoryId: z.string().optional(),
+  categoryId: z.preprocess(
+    (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    z.string().trim().min(1).optional(),
+  ),
   occurredAt: isoDate.optional(),
 });
-
-const isDebtMoney = (value: number) => D(value).decimalPlaces() <= 2 && Number.isSafeInteger(D(value).times(100).toNumber());
-const moneyPrecision = "Nominal harus dalam rentang yang didukung dan maksimal dua desimal";
 
 const numericInput = z.union([z.number(), z.string().trim().min(1)]).transform(Number);
 const debtTermsFields = z.object({

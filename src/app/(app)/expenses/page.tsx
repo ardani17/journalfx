@@ -3,9 +3,9 @@ import { requireUser } from "@/server/auth";
 import { budgetOverview } from "@/server/services/finance";
 import { PageHeader, PageShell } from "@/components/ui/page-header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/misc";
+import { FinanceTabs } from "@/components/finance/finance-tabs";
 import { BudgetClient } from "./budget-client";
 import { TradingCapitalEstimate } from "./trading-capital-estimate";
 import { fmtIDR, fmtNum } from "@/lib/money";
@@ -27,24 +27,18 @@ export default async function ExpensesPage() {
       <PageHeader
         title="Keuangan Pribadi"
         subtitle="Kelola kebutuhan bulanan, hutang, dan arus kas dari hasil trading"
-        actions={
-          <nav aria-label="Tab keuangan" className="inline-flex gap-1 rounded-xl border border-line bg-panel-2 p-1">
-            <span className="rounded-lg bg-indigo-soft px-3.5 py-1.5 text-xs font-semibold text-white">Kebutuhan Bulanan</span>
-            <Link href="/debts" className="rounded-lg px-3.5 py-1.5 text-xs text-muted hover:text-ink">Hutang</Link>
-            <Link href="/finance/cashflow" className="rounded-lg px-3.5 py-1.5 text-xs text-muted hover:text-ink">Arus Kas</Link>
-          </nav>
-        }
+        actions={<FinanceTabs current="expenses" />}
       />
 
       <div className="grid gap-3 lg:grid-cols-2">
         <Card className="border-indigo-soft/30 bg-indigo/10">
-          <CardContent className="flex items-center gap-4 p-4">
-            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-indigo-soft/20">
+          <CardContent className="flex items-start gap-3.5 p-4 sm:gap-4">
+            <span className="mt-0.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-indigo-soft/20">
               <PiggyBank className="h-5 w-5 text-indigo-soft" aria-hidden />
             </span>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <p className="text-xs text-muted">Kebutuhan Bulanan (terencana)</p>
-              <p className="tnum text-2xl font-bold">{fmtIDR(overview.planned)}</p>
+              <p className="tnum break-words text-xl font-bold sm:text-2xl">{fmtIDR(overview.planned)}</p>
               <p className="tnum text-[11px] text-indigo-soft">≈ {fmtIDR(monthlyToWeekly(overview.planned))} / minggu</p>
               {fx ? <p className="tnum mt-1 text-sm text-ink">{formatFxEstimate(overview.planned, "IDR", fx)} / bulan</p> : null}
               <JisdorRateNote quote={fx} />
@@ -53,24 +47,37 @@ export default async function ExpensesPage() {
         </Card>
         <Card>
           <CardHeader>
-            <CardTitle className="flex items-center justify-between">
+            <CardTitle className="flex flex-wrap items-center justify-between gap-2">
               <span>Periode: {budget.periodStart.toLocaleDateString("id-ID", { month: "long", year: "numeric", timeZone: user.timezone })}</span>
               <Badge tone={overview.coveragePct >= 100 ? "success" : overview.coveragePct > 0 ? "warn" : "neutral"}>
                 {fmtNum(overview.coveragePct, 1)}% terdanai
               </Badge>
             </CardTitle>
           </CardHeader>
-          <CardContent className="space-y-2">
+          <CardContent className="space-y-2.5">
             <Progress value={Math.min(overview.coveragePct, 100)} label="Terdanai" />
-            <p className="tnum text-[11px] text-faint">
-              Terdanai {fmtIDR(overview.funded)} · Terpakai {fmtIDR(overview.totalSpent)} · Target {fmtIDR(overview.planned)}
-            </p>
+            <div className="tnum flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-faint">
+              <span className="whitespace-nowrap">Terdanai {fmtIDR(overview.funded)}</span>
+              <span aria-hidden className="hidden sm:inline">·</span>
+              <span className="whitespace-nowrap">Terpakai {fmtIDR(overview.totalSpent)}</span>
+              <span aria-hidden className="hidden sm:inline">·</span>
+              <span className="whitespace-nowrap">Target {fmtIDR(overview.planned)}</span>
+            </div>
+            <div>
+              <Link
+                href="/finance/allocation"
+                className="inline-flex items-center text-xs font-medium text-indigo-soft underline-offset-4 hover:underline"
+              >
+                Kelola alokasi laba →
+              </Link>
+            </div>
           </CardContent>
         </Card>
       </div>
 
       <TradingCapitalEstimate userId={user.id} planned={overview.planned.toString()} quote={fx} />
       <BudgetClient
+        uncategorizedSpent={overview.uncategorizedSpent.toString()}
         categories={overview.categories.map((c) => ({
           id: c.id,
           name: c.name,

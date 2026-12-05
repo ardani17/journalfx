@@ -1,8 +1,8 @@
-import Link from "next/link";
 import { requireUser } from "@/server/auth";
 import { debtProjection, listDebts } from "@/server/services/finance";
 import { D, Decimal } from "@/lib/money";
 import { PageHeader, PageShell } from "@/components/ui/page-header";
+import { FinanceTabs } from "@/components/finance/finance-tabs";
 import { Card, CardContent } from "@/components/ui/card";
 import { calendarDate } from "@/lib/dates";
 import { debtDateKey, debtSchedule, scheduledDebtDate } from "@/lib/finance/debt";
@@ -66,13 +66,7 @@ export default async function DebtsPage() {
       <PageHeader
         title="Keuangan Pribadi"
         subtitle="Kelola kebutuhan bulanan, hutang, dan arus kas dari hasil trading"
-        actions={
-          <nav aria-label="Tab keuangan" className="inline-flex gap-1 rounded-xl border border-line bg-panel-2 p-1">
-            <Link href="/expenses" className="rounded-lg px-3.5 py-1.5 text-xs text-muted hover:text-ink">Kebutuhan Bulanan</Link>
-            <span className="rounded-lg bg-primary px-3.5 py-1.5 text-xs font-semibold text-[#06281a]">Hutang</span>
-            <Link href="/finance/cashflow" className="rounded-lg px-3.5 py-1.5 text-xs text-muted hover:text-ink">Arus Kas</Link>
-          </nav>
-        }
+        actions={<FinanceTabs current="debts" />}
       />
 
       <div className="grid gap-3 sm:grid-cols-3">

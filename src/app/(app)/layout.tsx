@@ -33,14 +33,14 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <UnreadProvider count={unread}>
         <div className="min-h-screen bg-bg">
           <Sidebar progressPct={progressPct} progressLabel={`${progressLabel}%`} />
-          <div className="flex min-h-screen flex-col lg:pl-[clamp(220px,21vw,300px)]">
+          <div className="flex min-h-screen min-w-0 flex-col overflow-x-clip lg:pl-[clamp(220px,21vw,300px)]">
             <Header
               user={{ name: user.name, email: user.email }}
               dateLabel={dateLabel}
               progressPct={progressPct}
               progressLabel={`${progressLabel}%`}
             />
-            <main className="flex-1 px-4 pb-24 pt-4 md:px-6 lg:px-8 lg:pb-10">{children}</main>
+            <main className="min-w-0 flex-1 px-4 pb-24 pt-4 md:px-6 lg:px-8 lg:pb-10">{children}</main>
           </div>
           <MobileBottomNav />
         </div>

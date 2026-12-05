@@ -13,7 +13,7 @@ const db = vi.hoisted(() => {
 vi.mock("@/server/db", () => ({ prisma: db }));
 vi.mock("@/server/audit", () => ({ audit: vi.fn() }));
 vi.mock("@/server/services/jisdor", () => ({ getJisdorQuote: vi.fn() }));
-import { addFinancialTransaction, allocateProfit, budgetOverview, financialTotals } from "@/server/services/finance";
+import { addFinancialTransaction, allocateProfit, budgetOverview, ensureCurrentBudget, financialTotals, updateCategory } from "@/server/services/finance";
 import { cancelTrade, listTrades } from "@/server/services/trades";
 import { getRecommendation, listWithdrawalSourceAccounts, requestWithdrawal } from "@/server/services/withdrawals";
 import { riskStatus } from "@/server/services/risk";
@@ -247,6 +247,78 @@ describe("service integrity", () => {
     db.financialAllocation.aggregate.mockResolvedValue({ _sum: { amount: D(20) } });
     const result = await budgetOverview("owner");
     expect(result.totalSpent.toNumber()).toBe(0);
+    expect(result.uncategorizedSpent.toNumber()).toBe(0);
     expect(result.coveragePct).toBe(20);
+  });
+
+  it("carries only active categories when creating a new monthly budget", async () => {
+    db.budget.findFirst
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        id: "prev-budget",
+        categories: [
+          { id: "active-cat", name: "Kebutuhan Dapur", plannedAmount: D(7_000_000), order: 0, isActive: true },
+          { id: "deleted-cat", name: "Kategori Dihapus", plannedAmount: D(2_000_000), order: 1, isActive: false },
+        ],
+      });
+    db.budget.create.mockImplementation(async ({ data }) => ({
+      id: "new-budget",
+      ...data,
+      categories: data.categories?.create ?? [],
+    }));
+
+    const created = await ensureCurrentBudget("owner");
+    expect(created.categories).toHaveLength(1);
+    expect(created.categories[0]).toMatchObject({ name: "Kebutuhan Dapur", order: 0 });
+  });
+
+  it("tracks uncategorized and inactive-category expenses separately so totals reconcile", async () => {
+    db.budget.findFirst.mockResolvedValue({
+      id: "budget",
+      periodStart: new Date("2026-12-01"),
+      periodEnd: new Date("2027-01-01"),
+      categories: [
+        { id: "kitchen", name: "Dapur", isActive: true, plannedAmount: D(5_000_000) },
+        { id: "old", name: "Lama", isActive: false, plannedAmount: D(1_000_000) },
+      ],
+    });
+    db.financialTransaction.findMany.mockResolvedValue([
+      { id: "tx-1", kind: "EXPENSE", amount: D(1_200_000), currency: "IDR", categoryId: "kitchen", reversalOfId: null, occurredAt: new Date("2026-12-05") },
+      { id: "tx-2", kind: "EXPENSE", amount: D(300_000), currency: "IDR", categoryId: null, reversalOfId: null, occurredAt: new Date("2026-12-05") },
+      { id: "tx-3", kind: "EXPENSE", amount: D(150_000), currency: "IDR", categoryId: "old", reversalOfId: null, occurredAt: new Date("2026-12-05") },
+    ]);
+    db.financialBucket.findMany.mockResolvedValue([]);
+
+    const overview = await budgetOverview("owner");
+    expect(overview.totalSpent.toNumber()).toBe(1_650_000);
+    expect(overview.uncategorizedSpent.toNumber()).toBe(450_000);
+  });
+
+  it("updates an owned active category and rejects cross-user or income category misuse", async () => {
+    db.expenseCategory.findFirst.mockResolvedValueOnce({
+      id: "cat-1",
+      userId: "owner",
+      name: "Dapur",
+      plannedAmount: D(5_000_000),
+      isActive: true,
+    });
+    db.expenseCategory.update.mockResolvedValue({
+      id: "cat-1",
+      userId: "owner",
+      name: "Kebutuhan Pokok",
+      plannedAmount: D(6_500_000),
+      isActive: true,
+    });
+
+    const updated = await updateCategory("owner", "cat-1", { name: "Kebutuhan Pokok", plannedAmount: 6_500_000 });
+    expect(updated.name).toBe("Kebutuhan Pokok");
+    expect(updated.plannedAmount.toNumber()).toBe(6_500_000);
+
+    db.expenseCategory.findFirst.mockResolvedValueOnce(null);
+    await expect(updateCategory("intruder", "cat-1", { name: "Bajakan", plannedAmount: 1000 }))
+      .rejects.toMatchObject({ status: 404 });
+
+    await expect(addFinancialTransaction("owner", { kind: "INCOME", amount: 500_000, categoryId: "cat-1" }))
+      .rejects.toMatchObject({ status: 400 });
   });
 });

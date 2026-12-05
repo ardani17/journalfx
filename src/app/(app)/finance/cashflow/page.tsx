@@ -1,7 +1,7 @@
-import Link from "next/link";
 import { requireUser } from "@/server/auth";
 import { financialTotals, listFinancialTransactions } from "@/server/services/finance";
 import { PageHeader, PageShell } from "@/components/ui/page-header";
+import { FinanceTabs } from "@/components/finance/finance-tabs";
 import { StatCard } from "@/components/ui/stat-card";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableWrap, TBody, TD, TransactionTableHeader, TR, EmptyRow } from "@/components/ui/table";
@@ -31,13 +31,7 @@ export default async function CashflowPage() {
       <PageHeader
         title="Keuangan Pribadi"
         subtitle="Kelola kebutuhan bulanan, hutang, dan arus kas dari hasil trading"
-        actions={
-          <nav aria-label="Tab keuangan" className="inline-flex gap-1 rounded-xl border border-line bg-panel-2 p-1">
-            <Link href="/expenses" className="rounded-lg px-3.5 py-1.5 text-xs text-muted hover:text-ink">Kebutuhan Bulanan</Link>
-            <Link href="/debts" className="rounded-lg px-3.5 py-1.5 text-xs text-muted hover:text-ink">Hutang</Link>
-            <span className="rounded-lg bg-primary px-3.5 py-1.5 text-xs font-semibold text-[#06281a]">Arus Kas</span>
-          </nav>
-        }
+        actions={<FinanceTabs current="cashflow" />}
       />
 
       <div className="grid gap-3 sm:grid-cols-3">

@@ -14,15 +14,15 @@ export function PageHeader({
 }) {
   return (
     <div className={cn("flex flex-wrap items-start justify-between gap-3", className)}>
-      <div>
+      <div className="min-w-0">
         <h1 className="text-xl font-bold tracking-tight text-ink">{title}</h1>
         {subtitle ? <p className="mt-0.5 text-xs text-muted">{subtitle}</p> : null}
       </div>
-      {actions ? <div className="flex items-center gap-2">{actions}</div> : null}
+      {actions ? <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div> : null}
     </div>
   );
 }
 
 export function PageShell({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn("flex flex-col gap-4", className)} {...props} />;
+  return <div className={cn("flex min-w-0 flex-col gap-4", className)} {...props} />;
 }

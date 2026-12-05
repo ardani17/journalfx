@@ -33,24 +33,25 @@ export async function ensureCurrentBudget(userId: string) {
     include: { categories: { orderBy: { order: "asc" } } },
   });
   if (!budget) {
-    // carry categories from the most recent budget, planned amounts unchanged
+    // carry active categories from the most recent budget, planned amounts unchanged
     const prev = await prisma.budget.findFirst({
       where: { userId, isActive: true },
       orderBy: { periodStart: "desc" },
       include: { categories: { orderBy: { order: "asc" } } },
     });
+    const activePrevCategories = prev?.categories.filter((c) => c.isActive) ?? [];
     budget = await prisma.budget.create({
       data: {
         userId,
         periodStart: start,
         periodEnd: end,
-        categories: prev
+        categories: activePrevCategories.length > 0
           ? {
-              create: prev.categories.map((c) => ({
+              create: activePrevCategories.map((c, index) => ({
                 userId,
                 name: c.name,
                 plannedAmount: c.plannedAmount,
-                order: c.order,
+                order: index,
               })),
             }
           : undefined,
@@ -73,6 +74,14 @@ export async function budgetOverview(userId: string) {
     spentByCat.set(r.categoryId, (spentByCat.get(r.categoryId) ?? D(0)).plus(D(r.amount)));
   }
   const totalSpent = [...spentByCat.values()].reduce((s, v) => s.add(v), new Decimal(0));
+  const categories = budget.categories.map((c) => ({
+    ...c,
+    spent: spentByCat.get(c.id) ?? new Decimal(0),
+  }));
+  const categorizedActiveSpent = categories
+    .filter((c) => c.isActive)
+    .reduce((s, c) => s.add(c.spent), new Decimal(0));
+  const uncategorizedSpent = Decimal.max(totalSpent.minus(categorizedActiveSpent), 0);
   const livingBuckets = await prisma.financialBucket.findMany({ where: { userId, kind: "LIVING" }, select: { id: true } });
   const livingIds = new Set(livingBuckets.map((b) => b.id));
   const funded = rows.filter((r) => r.kind === "ALLOCATION" && r.bucketId && livingIds.has(r.bucketId))
@@ -81,12 +90,10 @@ export async function budgetOverview(userId: string) {
     budget,
     planned,
     totalSpent,
+    uncategorizedSpent,
     funded,
     coveragePct: planned.isZero() ? 0 : Number(funded.div(planned).times(100).toFixed(1)),
-    categories: budget.categories.map((c) => ({
-      ...c,
-      spent: spentByCat.get(c.id) ?? new Decimal(0),
-    })),
+    categories,
   };
 }
 
@@ -105,6 +112,33 @@ export async function addCategory(userId: string, name: string, plannedAmount: n
   return c;
 }
 
+export async function updateCategory(
+  userId: string,
+  id: string,
+  input: { name: string; plannedAmount: number },
+  req?: Request,
+) {
+  const existing = await prisma.expenseCategory.findFirst({ where: { id, userId, isActive: true } });
+  if (!existing) throw new ApiError(404, "Kategori tidak ditemukan");
+  const updated = await prisma.expenseCategory.update({
+    where: { id: existing.id },
+    data: {
+      name: input.name,
+      plannedAmount: new Decimal(input.plannedAmount),
+    },
+  });
+  await audit({
+    userId,
+    action: "update",
+    entity: "ExpenseCategory",
+    entityId: existing.id,
+    before: { name: existing.name, plannedAmount: existing.plannedAmount.toString() },
+    after: { name: updated.name, plannedAmount: updated.plannedAmount.toString() },
+    req,
+  });
+  return updated;
+}
+
 export async function removeCategory(userId: string, id: string, req?: Request) {
   const c = await prisma.expenseCategory.findFirst({ where: { id, userId } });
   if (!c) throw new ApiError(404, "Kategori tidak ditemukan");
@@ -117,6 +151,9 @@ export async function addFinancialTransaction(
   input: { kind: "INCOME" | "EXPENSE"; amount: number; currency?: string; description?: string; categoryId?: string; occurredAt?: string },
   req?: Request,
 ) {
+  if (input.kind === "INCOME" && input.categoryId) {
+    throw new ApiError(400, "Kategori kebutuhan hanya berlaku untuk pengeluaran");
+  }
   if (input.categoryId) {
     const category = await prisma.expenseCategory.findFirst({ where: { id: input.categoryId, userId, isActive: true } });
     if (!category) throw new ApiError(404, "Kategori tidak ditemukan");
