@@ -7,6 +7,7 @@ import {
   Percent,
   CalendarRange,
 } from "lucide-react";
+import { headers } from "next/headers";
 import { after } from "next/server";
 import { requireUser } from "@/server/auth";
 import { getDefaultProject } from "@/server/services/projects";
@@ -34,10 +35,14 @@ export const metadata = { title: "Dasbor" };
 export default async function DashboardPage() {
   const user = await requireUser();
   const project = await getDefaultProject(user.id);
-  await checkMilestones(user.id);
-  after(() => refreshNotifications(user.id).catch(() => {
-    console.warn("[dashboard] Gagal memperbarui notifikasi.");
-  }));
+  const site = (await headers()).get("sec-fetch-site");
+  // A cross-site navigation may render the dashboard, but must not trigger its side effects.
+  if (site === "same-origin" || site === "none") {
+    await checkMilestones(user.id);
+    await refreshNotifications(user.id, after).catch(() => {
+      console.warn("[dashboard] Gagal memperbarui notifikasi.");
+    });
+  }
 
   const [balances, weekly, series, wdBundle, budget, debts] = await Promise.all([
     computeBalance(user.id),

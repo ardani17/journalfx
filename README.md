@@ -80,7 +80,7 @@ Isi `TELEGRAM_BOT_TOKEN` pada server. Untuk deployment dengan origin HTTPS publi
 node --env-file=.env scripts/register-telegram-webhook.mjs
 ```
 
-Di **Pengaturan → Notifikasi Telegram**, pilih **Temukan Chat ID** untuk membuka chat pribadi bot. Tekan **Start**, lalu pilih **Lihat Chat ID**. Masukkan angka yang diberikan, pilih **Hubungkan Telegram**, dan tekan **Start** pada tautan verifikasi. Setelah terhubung, gunakan pesan tes untuk memeriksa pengiriman. Jam tenang mengikuti zona waktu profil.
+Di **Pengaturan → Notifikasi Telegram**, pilih **Temukan Chat ID** untuk membuka chat pribadi bot. Tekan **Start**, lalu pilih **Lihat Chat ID**. Masukkan angka yang diberikan, pilih **Hubungkan Telegram**, dan tekan **Start** pada tautan verifikasi. Setelah terhubung, gunakan pesan tes untuk memeriksa pengiriman. **Putuskan Telegram** mencabut akses bot ke jurnal dan tugas serta membatalkan tautan verifikasi yang masih aktif. Jam tenang mengikuti zona waktu profil.
 
 Bot menampilkan tombol **Ringkasan Trading** dan **Tugas Hari Ini** setelah akun terhubung. Tekan **Menu Utama** untuk kembali dari ringkasan atau daftar tugas, atau pilih **Buka Menu Bot** di Pengaturan untuk membuka menu kembali di Telegram. Tombol **Tandai selesai** menyimpan status tugas di aplikasi. Tombol inline memperbarui pesan menu yang sama bila Telegram masih mengizinkan pengeditan. Jika tombol lama kedaluwarsa, bot menampilkan kembali menu utama. Pastikan webhook menerima `message` dan `callback_query` dengan menjalankan skrip pendaftaran di atas.
 

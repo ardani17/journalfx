@@ -103,7 +103,10 @@ async function telegramRequest(token: string, method: "getMe" | "sendMessage" | 
       }),
     });
     outcome = response.status;
-    const body = await response.json().catch(() => null) as { ok?: boolean; result?: unknown; description?: unknown } | null;
+    const body = await response.json().catch((error: unknown) => {
+      if (!(error instanceof SyntaxError)) throw error;
+      return null;
+    }) as { ok?: boolean; result?: unknown; description?: unknown } | null;
     if (response.ok && body?.ok === true) {
       outcome = "ok";
       return { ok: true, result: body.result };
@@ -174,7 +177,8 @@ function hashLinkCode(code: string, chatId: string) {
   return createHash("sha256").update(`${code}:${chatId}`).digest("hex");
 }
 
-let botUrlLookup: { key: string; url: Promise<string> } | undefined;
+const botUrlLifetimeMs = 5 * 60 * 1000;
+let botUrlLookup: { key: string; url: Promise<string>; expiresAt: number } | undefined;
 
 export async function telegramBotUrl() {
   const token = botToken();
@@ -183,7 +187,7 @@ export async function telegramBotUrl() {
     throw new ApiError(503, "Bot Telegram belum dikonfigurasi.");
   }
   const key = createHash("sha256").update(token).digest("hex");
-  if (botUrlLookup?.key === key) return botUrlLookup.url;
+  if (botUrlLookup?.key === key && Date.now() < botUrlLookup.expiresAt) return botUrlLookup.url;
 
   const url = telegramRequest(token, "getMe").then((response) => {
     const bot = response?.ok ? response.result as { username?: unknown } | null : null;
@@ -195,7 +199,7 @@ export async function telegramBotUrl() {
     if (botUrlLookup?.url === url) botUrlLookup = undefined;
     throw error;
   });
-  botUrlLookup = { key, url };
+  botUrlLookup = { key, url, expiresAt: Date.now() + botUrlLifetimeMs };
   return url;
 }
 
@@ -213,14 +217,17 @@ export async function createTelegramLink(userId: string, chatId: string) {
 }
 
 export async function pairTelegramChat(chatId: string, code: string) {
+  const telegramLinkCodeHash = hashLinkCode(code, chatId);
+  const clearLink = { telegramLinkCodeHash: null, telegramLinkExpiresAt: null };
   try {
     await prisma.notificationChannel.updateMany({
-      where: { telegramLinkCodeHash: hashLinkCode(code, chatId), telegramLinkExpiresAt: { gt: new Date() } },
-      data: { telegramChatId: chatId, telegramLinkCodeHash: null, telegramLinkExpiresAt: null },
+      where: { telegramLinkCodeHash, telegramLinkExpiresAt: { gt: new Date() } },
+      data: { telegramChatId: chatId, ...clearLink },
     });
   } catch (error) {
-    // A chat already paired with another account keeps its current owner.
+    // Refused links cannot be replayed after the existing owner frees the chat.
     if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002") throw error;
+    await prisma.notificationChannel.updateMany({ where: { telegramLinkCodeHash }, data: clearLink });
   }
 }
 

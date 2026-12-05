@@ -8,7 +8,7 @@ import { localDateKey } from "@/lib/review-period";
 import { fmtUSDdelta } from "@/lib/money";
 import { weeklySummary } from "@/server/services/ledger";
 import { getTaskDayPage } from "@/server/services/tasks";
-import { GET as getBot, POST as createLink } from "@/app/api/notifications/channels/telegram-link/route";
+import { DELETE as disconnect, GET as getBot, POST as createLink } from "@/app/api/notifications/channels/telegram-link/route";
 import { POST as testDelivery, PUT as updatePreferences } from "@/app/api/notifications/channels/route";
 import { POST as webhook } from "@/app/api/integrations/telegram/webhook/route";
 import { POST as reminders } from "@/app/api/internal/telegram/reminders/route";
@@ -173,6 +173,23 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("Telegram linking and outbound
     expect(response.status).toBe(400);
   });
 
+  it("revokes the owner's chat and pending links without reviving a rejected pairing", async () => {
+    const [alice, bob] = await Promise.all([createUser(), createUser()]);
+    const chat = randomInt(100_000_000, 2_147_483_644);
+    await update(chat, await startCommand(alice, chat));
+    const rejected = await startCommand(bob, chat);
+    await update(chat, rejected);
+    const pending = await startCommand(alice, chat + 1);
+    vi.mocked(requireUser).mockResolvedValueOnce(alice);
+    expect((await disconnect()).ok).toBe(true);
+    await update(chat, rejected);
+    await update(chat + 1, pending);
+    expect((await channelConfig(alice.id)).telegramChatId).toBeNull();
+    expect((await channelConfig(bob.id)).telegramChatId).toBeNull();
+    await update(chat, "/tugas");
+    expect(messages.at(-1)?.text).toContain("Hubungkan Telegram");
+  });
+
   it("returns a private chat's ID, requires it in pairing, and derives webhook auth from the bot token", async () => {
     const user = await createUser();
     const chat = 2 ** 40 + randomInt(100_000_000);
@@ -211,8 +228,11 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("Telegram linking and outbound
     const user = await createUser();
     const chat = randomInt(100_000_000, 2_147_483_646);
 
-    expect(await (await update(chat, "/id")).json()).toMatchObject({ data: { received: true } });
-    expect(messages.at(-1)?.text).toContain(String(chat));
+    for (const origin of ["https://localhost:3000", "http://localhost:3000"]) {
+      vi.stubEnv("APP_ORIGIN", origin);
+      expect(await (await update(chat, "/id")).json()).toMatchObject({ data: { received: true } });
+      expect(messages.at(-1)?.text).toContain(String(chat));
+    }
     await update(chat, "/start");
     const welcome = messages.at(-1)!;
     expect(welcome.text).toContain("Selamat datang di Horizon Journal");
@@ -520,6 +540,13 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("Telegram linking and outbound
       expect(await getTaskDayPage(bob.id, date, 0, 1)).toEqual({ activities: [], currentPage: 0, totalPages: 1, start: 0 });
       expect(await getTaskDayPage(alice.id, date, 0, 1)).toMatchObject({ activities: [{ id: aliceTask.id }], currentPage: 0, totalPages: 2, start: 0 });
       expect(await getTaskDayPage(alice.id, date, 9, 1)).toMatchObject({ activities: [{ id: laterTask.id }], currentPage: 1, totalPages: 2, start: 1 });
+      const pageRead = vi.spyOn(prisma.dailyActivity, "findMany").mockResolvedValueOnce([]);
+      try {
+        expect(await getTaskDayPage(alice.id, date, 0, 1)).toMatchObject({ activities: [{ id: aliceTask.id }], totalPages: 2 });
+        expect(pageRead).toHaveBeenCalledTimes(2);
+      } finally {
+        pageRead.mockRestore();
+      }
 
       await update(chat, "/ringkasan");
       const expected = await weeklySummary(alice.id, now);

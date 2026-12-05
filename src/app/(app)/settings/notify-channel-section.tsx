@@ -43,7 +43,7 @@ export function NotifyChannelSection({ userId, initial }: { userId: string; init
   const [linkExpired, setLinkExpired] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState<"link" | "bot" | "save" | "test" | null>(null);
+  const [pending, setPending] = useState<"link" | "bot" | "save" | "test" | "disconnect" | null>(null);
 
   useEffect(() => {
     if (!link) return;
@@ -95,6 +95,23 @@ export function NotifyChannelSection({ userId, initial }: { userId: string; init
     } catch (error) {
       tab?.close();
       setError(error instanceof Error ? error.message : "Tautan Telegram gagal dibuat.");
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function disconnect() {
+    setPending("disconnect");
+    setError(null);
+    setMsg(null);
+    try {
+      await channelRequest<{ disconnected: boolean }>(`${CHANNEL_ENDPOINT}/telegram-link`, { method: "DELETE" });
+      setLink(null);
+      setChatId("");
+      await connection.refetch();
+      setMsg("Koneksi Telegram diputus.");
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Gagal memutus koneksi Telegram.");
     } finally {
       setPending(null);
     }
@@ -175,7 +192,14 @@ export function NotifyChannelSection({ userId, initial }: { userId: string; init
           <p id="nc-chat-id-hint" className="text-xs text-muted">
             Di chat pribadi bot, tekan <strong>Start</strong>, lalu pilih <strong>Lihat Chat ID</strong>.
           </p>
-          {verifiedChatId ? <p className="text-xs text-muted">Chat ID aktif {verifiedChatId}</p> : null}
+          {verifiedChatId ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-xs text-muted">Chat ID aktif {verifiedChatId}</p>
+              <Button type="button" variant="secondary" onClick={disconnect} disabled={pending !== null}>
+                {pending === "disconnect" ? "Memutus koneksi…" : "Putuskan Telegram"}
+              </Button>
+            </div>
+          ) : null}
           {!telegramAvailable ? (
             <p className="text-xs text-muted">Bot Telegram belum tersedia.</p>
           ) : (

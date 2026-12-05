@@ -91,6 +91,27 @@ it("sends fresh weekly totals before the ACK finishes without scanning opening b
   expect(sent).toHaveBeenCalledWith(expect.stringContaining(`P&L terealisasi ${fmtUSDdelta(expected.realizedPnl)}\nJumlah transaksi 1`));
 });
 
+it("keeps same-message edits in callback order without delaying ACKs", async () => {
+  const firstPage = Promise.withResolvers<{ activities: []; currentPage: number; totalPages: number; start: number }>();
+  tasks.getTaskDayPage.mockReturnValueOnce(firstPage.promise);
+  transport.fetch.mockImplementation(async () => ack());
+  const first = click("horizon:tugas");
+  const second = click("horizon:menu");
+  try {
+    await vi.waitFor(() => expect(transport.fetch.mock.calls.map(([url]) => url.split("/").at(-1))).toEqual([
+      "answerCallbackQuery", "answerCallbackQuery",
+    ]));
+    expect(tasks.getTaskDayPage).toHaveBeenCalledOnce();
+  } finally {
+    firstPage.resolve({ activities: [], currentPage: 0, totalPages: 1, start: 0 });
+    await Promise.all([first, second]);
+  }
+  expect(transport.fetch.mock.calls.filter(([url]) => url.endsWith("/editMessageText"))
+    .map(([, init]) => JSON.parse(String(init.body)).text)).toEqual([
+    expect.stringContaining("Tugas Hari Ini"), "Pilih menu Horizon Journal.",
+  ]);
+});
+
 it("sends pairing instructions in chat when Telegram rejects a callback alert", async () => {
   db.notificationChannel.findUnique.mockResolvedValue(null);
   const send = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async (url) => url.endsWith("/answerCallbackQuery")
@@ -126,9 +147,10 @@ it("waits for task commit before reporting completion and preserves the outcome 
     commit.resolve();
     expect((await done).ok).toBe(true);
   }
-  const texts = send.mock.calls.map(([, init]) => JSON.parse(String(init.body)).text);
-  await deferred.mock.calls[0]?.[0]();
-  expect(texts).toEqual(["Tugas ditandai selesai.", expect.stringContaining("Tugas Hari Ini")]);
+  await deferred.mock.calls[0]![0]();
+  expect(send.mock.calls.map(([, init]) => JSON.parse(String(init.body)).text)).toEqual([
+    "Tugas ditandai selesai.", expect.stringContaining("Tugas Hari Ini"),
+  ]);
 });
 
 it.each([
@@ -205,5 +227,9 @@ it("shares a successful bot lookup, invalidates on rotation, and retries invalid
   await expect(telegramBotUrl()).rejects.toThrow("Bot Telegram sedang tidak dapat dihubungi");
   await expect(telegramBotUrl()).resolves.toBe("https://t.me/Second_bot");
   expect(transport.fetch).toHaveBeenCalledTimes(3);
+  vi.setSystemTime(now.getTime() + 5 * 60_000);
+  transport.fetch.mockResolvedValueOnce(bot("Renamed_bot"));
+  await expect(telegramBotUrl()).resolves.toBe("https://t.me/Renamed_bot");
+  expect(transport.fetch).toHaveBeenCalledTimes(4);
   expect(new Set(transport.fetch.mock.calls.map(([, init]) => Reflect.get(init, "dispatcher"))).size).toBe(1);
 });

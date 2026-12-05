@@ -53,7 +53,10 @@ export async function POST(req: Request) {
       if (parsed.success) {
         const { chat, text } = parsed.data.message;
         kind = "message";
-        const reply = await handleTelegramMessage(String(chat.id), text, getAppOrigin()?.protocol === "https:");
+        const origin = getAppOrigin();
+        // The local poller forwards updates but does not execute webhook response methods.
+        const directReply = origin?.protocol === "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname);
+        const reply = await handleTelegramMessage(String(chat.id), text, directReply);
         if (reply) return Response.json(reply);
       }
     }

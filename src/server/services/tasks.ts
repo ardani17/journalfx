@@ -73,7 +73,8 @@ export async function getTaskDayPage(userId: string, dateKey: string, page: numb
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const currentPage = Math.max(0, Math.min(totalPages - 1, page));
   const start = currentPage * pageSize;
-  const activities = firstPage ?? (total > 0 ? await readPage(start) : []);
+  const activities = firstPage?.length === Math.min(total, pageSize)
+    ? firstPage : total > 0 ? await readPage(start) : [];
   return { activities, currentPage, totalPages, start };
 }
 
