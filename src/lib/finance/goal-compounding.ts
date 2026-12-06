@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { D, Decimal } from "@/lib/money";
+import { D, Decimal, fmtNum } from "@/lib/money";
 import { mulberry32 } from "./montecarlo";
 
 export const goalPathCount = 150;
@@ -12,7 +12,7 @@ export const goalFields = {
   maxTrades: { label: "Maks. jumlah trade", min: 1, max: 10_000, integer: true },
   risk: { label: "Risiko per trade (%)", min: 0.1, max: 50 },
   rewardRisk: { label: "Rasio imbal hasil terhadap risiko", min: 0.1, max: 100 },
-  winRate: { label: "Win rate (%)", min: 0, max: 100 },
+  winRate: { label: "Peluang TP (%)", min: 0, max: 100 },
   withdrawalRate: { label: "Porsi WD (% laba)", min: 0, max: 100 },
   withdrawalAmount: { label: "Nominal WD tetap", min: 0, max: 1e16 },
   withdrawalFloor: { label: "Saldo minimum untuk WD", min: 0, max: 1e16 },
@@ -30,16 +30,41 @@ const rules = Object.fromEntries(goalNumericKeys.map((key) => {
   return [key, "integer" in field ? rule.int() : rule];
 })) as Record<GoalField, z.ZodNumber>;
 
-export const goalSchema = z.object({
+function remainingExitRate(be = 0, plus = 0) {
+  return D(100).minus(Math.max(be, plus)).minus(Math.min(be, plus));
+}
+
+const exitRate = z.number().min(0).max(100);
+const goalInputSchema = z.object({
   ...rules,
   market: z.enum(["FOREX", "CRYPTO"]),
   withdrawalSchedule: z.enum(["NONE", "DAILY", "WEEKLY", "MONTHLY"]),
   withdrawalType: z.enum(["PERCENT", "FIXED"]),
   feeType: z.enum(["PERCENT", "FIXED"]),
   throttle: z.boolean(),
+  breakEvenRate: exitRate.optional(),
+  slPlus: z.object({ rate: exitRate, r: z.number() }).optional(),
 });
-export type GoalInput = z.infer<typeof goalSchema>;
-export type GoalOptions = Omit<GoalInput, keyof GoalNumbers>;
+
+export const goalSchema = goalInputSchema.refine(({ breakEvenRate, slPlus }) => remainingExitRate(breakEvenRate, slPlus?.rate).gte(0), {
+  path: ["exitRates"], message: "Jumlah peluang Break Even dan SL+ dari trade non-TP tidak boleh melebihi 100%.",
+  when: ({ value }) => goalInputSchema.pick({ breakEvenRate: true }).extend({
+    slPlus: z.object({ rate: exitRate }).optional(),
+  }).safeParse(value).success,
+}).refine(({ slPlus, rewardRisk }) => !slPlus || (slPlus.r > 0 && slPlus.r < rewardRisk), {
+  path: ["slPlus", "r"], message: "Laba SL+ harus lebih dari 0R dan kurang dari target TP.",
+  when: ({ value }) => goalInputSchema.pick({ rewardRisk: true }).extend({
+    slPlus: z.object({ r: z.number() }).optional(),
+  }).safeParse(value).success,
+}).refine((input) => {
+  if (input.breakEvenRate === undefined && !input.slPlus) return true;
+  const { TP, BE, SL, "SL+": plus } = goalExitChances(input);
+  // The seeded generator has 2^32 distinct rolls; don't promise an exit below its resolution.
+  return (input.winRate === 0 || TP >= 2 ** -32) && [BE, plus, SL].every((chance) => chance === 0 || chance >= 2 ** -32)
+    && (!(input.breakEvenRate && TP < 1) || BE > 0) && (!(input.slPlus?.rate && TP < 1) || plus > 0);
+}, { path: ["exitRates"], message: "Peluang hasil terlalu kecil untuk diacak. Gunakan persentase yang lebih besar atau nol." });
+export type GoalInput = z.infer<typeof goalInputSchema>;
+export type GoalOptions = Omit<GoalInput, keyof GoalNumbers | "breakEvenRate" | "slPlus">;
 
 export const goalPlanSchema = z.object({
   input: goalSchema,
@@ -56,7 +81,7 @@ const challenge: GoalInput = {
 
 export const goalPresets = [
   { id: "challenge", label: "$200 → $100k (WD bulanan)", input: challenge },
-  { id: "conservative", label: "Konservatif (risiko 1,5%, WR 62%)", input: {
+  { id: "conservative", label: "Konservatif (risiko 1,5%, TP 62%)", input: {
     ...challenge, capital: 500, target: 50_000, tradesPerDay: 2, risk: 1.5, rewardRisk: 1.8, winRate: 62,
     withdrawalRate: 30, withdrawalFloor: 2000, feeRate: 0.05, throttleAt: 12,
   } },
@@ -83,14 +108,44 @@ export function goalTradingDays(trades: number, tradesPerDay: number) {
   return Math.ceil(trades / tradesPerDay - 1e-9);
 }
 
+export type GoalExit = "TP" | "SL" | "BE" | "SL+";
+const emptyExitCounts = () => ({ TP: 0, SL: 0, BE: 0, "SL+": 0 });
+
+export function goalExitChances(input: GoalInput) {
+  const TP = input.winRate / 100;
+  const remaining = 1 - TP;
+  const beRate = input.breakEvenRate ?? 0;
+  const plusRate = input.slPlus?.rate ?? 0;
+  return { TP, BE: remaining * (beRate / 100), "SL+": remaining * (plusRate / 100), SL: remaining * (remainingExitRate(beRate, plusRate).toNumber() / 100) };
+}
+
+export function formatGoalChance(chance: number) {
+  const percent = 100 * chance;
+  if (chance > 0 && percent < 0.005) return "<0,01%";
+  if (chance < 1 && percent >= 99.995) return ">99,99%";
+  return `${fmtNum(percent, 2)}%`;
+}
+
+function exitMultiples(input: GoalInput) {
+  return { TP: input.rewardRisk, SL: -1, BE: 0, "SL+": input.slPlus?.r ?? 0 };
+}
+
+export function goalInitialExpectancy(input: GoalInput, chances = goalExitChances(input)) {
+  const fee = input.feeType === "PERCENT" ? input.feeRate : input.feeAmount / input.capital * 100;
+  const multiples = exitMultiples(input);
+  return (Object.keys(chances) as GoalExit[]).reduce((sum, exit) =>
+    sum + chances[exit] * Math.max(-100, input.risk * multiples[exit] - fee), 0);
+}
+
 export interface GoalTrade {
   trade: number;
   day: number;
   month: number;
-  win: boolean;
+  exit: GoalExit;
   risk: number;
   throttled: boolean;
   fee: number;
+  feePaid: number;
   net: number;
   withdrawal: number;
   withdrawn: number;
@@ -102,9 +157,10 @@ export interface GoalTrade {
 export interface GoalMonth {
   month: number;
   trades: number;
-  wins: number;
+  exits: ReturnType<typeof emptyExitCounts>;
   net: number;
   fees: number;
+  feesPaid: number;
   withdrawal: number;
   withdrawn: number;
   balance: number;
@@ -121,8 +177,11 @@ function runPath(input: GoalInput, seed: number, sample?: GoalTrade[]) {
   const target = D(input.target);
   const ruinFloor = D(input.capital).times(goalRuinFloor);
   const riskFraction = D(input.risk).div(100);
-  const winFactor = riskFraction.times(input.rewardRisk);
-  const lossFactor = riskFraction.negated();
+  const multiples = exitMultiples(input);
+  const factors = { TP: riskFraction.times(multiples.TP), SL: riskFraction.negated(), BE: zero, "SL+": riskFraction.times(multiples["SL+"]) };
+  const chances = goalExitChances(input);
+  const breakEvenAt = chances.SL === 0 && chances["SL+"] === 0 ? 1 : chances.TP + chances.BE;
+  const slPlusAt = chances.SL === 0 ? 1 : breakEvenAt + chances["SL+"];
   const feeFraction = D(input.feeRate).div(100);
   const fixedFee = D(input.feeAmount);
   const withdrawalFraction = D(input.withdrawalRate).div(100);
@@ -132,7 +191,7 @@ function runPath(input: GoalInput, seed: number, sample?: GoalTrade[]) {
   let periodOpening = balance;
   let withdrawn = zero;
   let withdrawalCount = 0;
-  let wins = 0;
+  const exits = emptyExitCounts();
   let ratioToPeak = 1;
   let maxDrawdown = 0;
   let trade = 0;
@@ -144,12 +203,15 @@ function runPath(input: GoalInput, seed: number, sample?: GoalTrade[]) {
     const opening = balance;
     const throttled = input.throttle && (1 - ratioToPeak) * 100 >= input.throttleAt - 1e-9;
     const risk = input.risk * (throttled ? 0.5 : 1);
-    const win = random() < input.winRate / 100;
-    const gross = opening.times(win ? winFactor : lossFactor);
+    const roll = random();
+    // ponytail: sample the exit only; price-path data would be needed to model when the stop moves.
+    const exit = roll < chances.TP ? "TP" : roll < breakEvenAt ? "BE" : roll < slPlusAt ? "SL+" : "SL";
+    const gross = opening.times(factors[exit]);
+    const adjustedGross = throttled ? gross.times(0.5) : gross;
     const fee = input.feeType === "PERCENT" ? opening.times(feeFraction) : fixedFee;
-    const net = Decimal.max(opening.negated(), (throttled ? gross.times(0.5) : gross).minus(fee));
+    const net = Decimal.max(opening.negated(), adjustedGross.minus(fee));
     balance = opening.plus(net);
-    wins += Number(win);
+    exits[exit]++;
 
     // Compound returns before withdrawals so cash outflows cannot trigger throttling.
     ratioToPeak = Math.min(1, ratioToPeak * (balance.toNumber() / opening.toNumber()));
@@ -172,14 +234,15 @@ function runPath(input: GoalInput, seed: number, sample?: GoalTrade[]) {
     balances[trade] = closingBalance;
     if (sample) sample.push({
       trade, day: goalTradingDays(trade, dayTrades), month: Math.ceil(trade / monthTrades - 1e-9),
-      win, risk, throttled, fee: fee.toNumber(), net: net.toNumber(), withdrawal: withdrawal.toNumber(),
+      exit, risk, throttled, fee: fee.toNumber(), feePaid: Decimal.min(fee, opening.plus(adjustedGross)).toNumber(),
+      net: net.toNumber(), withdrawal: withdrawal.toNumber(),
       withdrawn: withdrawn.toNumber(), balance: closingBalance, balanceExact: balance.toString(), drawdown,
     });
     if (balance.gte(target)) status = "target";
     else if (balance.lte(ruinFloor)) status = "ruin";
   }
 
-  return { status, trade, balance: balance.toNumber(), withdrawn: withdrawn.toNumber(), withdrawalCount, wins, maxDrawdown, balances };
+  return { status, trade, balance: balance.toNumber(), withdrawn: withdrawn.toNumber(), withdrawalCount, exits, maxDrawdown, balances };
 }
 
 function percentile(sorted: Float64Array | number[], fraction: number) {
@@ -192,12 +255,13 @@ function monthlySummary(rows: GoalTrade[]) {
   const months = new Map<number, GoalMonth>();
   for (const row of rows) {
     const month = months.get(row.month) ?? {
-      month: row.month, trades: 0, wins: 0, net: 0, fees: 0, withdrawal: 0, withdrawn: 0, balance: 0,
+      month: row.month, trades: 0, exits: emptyExitCounts(), net: 0, fees: 0, feesPaid: 0, withdrawal: 0, withdrawn: 0, balance: 0,
     };
     month.trades++;
-    month.wins += Number(row.win);
+    month.exits[row.exit]++;
     month.net += row.net;
     month.fees += row.fee;
+    month.feesPaid += row.feePaid;
     month.withdrawal += row.withdrawal;
     month.withdrawn = row.withdrawn;
     month.balance = row.balance;
