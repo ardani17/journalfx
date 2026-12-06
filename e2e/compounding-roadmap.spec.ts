@@ -230,7 +230,7 @@ for (const viewport of [
         await goal.getByLabel("Rasio imbal hasil terhadap risiko", { exact: true }).fill("0,25");
         await slPlus.check();
         await expect(slPlusR).toHaveValue("0,125");
-        await expect(slPlusR).toHaveAccessibleDescription("1R = risiko per trade.");
+        await expect(slPlusR).toHaveAccessibleDescription(/1R = risiko per trade/);
         await slPlusRate.fill("100");
         await expect(filters.getByRole("button", { name: "SL+", exact: true })).toBeVisible();
         await filters.getByRole("button", { name: "SL+", exact: true }).click();

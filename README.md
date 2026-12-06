@@ -18,6 +18,8 @@ Setiap pengguna masuk dengan Google dan mendapat ruang kerja privat. Dashboard m
 | **Laporan, kalender, dan review** | Tinjau win rate, P&L, performa strategi dan portofolio, serta progres aturan prop firm. Catat agenda ekonomi secara manual untuk memberi konteks pada trade. Simpan review harian, mingguan, atau bulanan dengan skor disiplin dan snapshot saat review ditutup. |
 | **Notifikasi dan akses mobile** | Lihat pengingat di aplikasi, hubungkan notifikasi Telegram, atau tambahkan Horizon Journal ke layar utama Android maupun iPhone. |
 
+Pada CSV simulasi, `Biaya` adalah biaya nominal sebelum penyesuaian saldo; `Biaya dibayar` adalah biaya yang benar-benar mengurangi saldo setelah hasil trade dihitung.
+
 ## Alur penggunaan
 
 1. **Siapkan akun.** Setelah login, pilih **Akun Trading** dari menu profil dan gunakan mata uang yang sesuai dengan akun broker.

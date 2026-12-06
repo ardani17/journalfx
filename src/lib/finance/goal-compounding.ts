@@ -34,7 +34,9 @@ function remainingExitRate(be = 0, plus = 0) {
   return D(100).minus(Math.max(be, plus)).minus(Math.min(be, plus));
 }
 
-const exitRate = z.number().min(0).max(100);
+const exitRate = z.number().min(0).max(100).refine((rate) => D(rate).decimalPlaces() <= 4, {
+  message: "Gunakan maksimal empat angka di belakang koma.",
+});
 const goalInputSchema = z.object({
   ...rules,
   market: z.enum(["FOREX", "CRYPTO"]),
@@ -57,11 +59,10 @@ export const goalSchema = goalInputSchema.refine(({ breakEvenRate, slPlus }) => 
     slPlus: z.object({ r: z.number() }).optional(),
   }).safeParse(value).success,
 }).refine((input) => {
-  if (input.breakEvenRate === undefined && !input.slPlus) return true;
-  const { TP, BE, SL, "SL+": plus } = goalExitChances(input);
-  // The seeded generator has 2^32 distinct rolls; don't promise an exit below its resolution.
-  return (input.winRate === 0 || TP >= 2 ** -32) && [BE, plus, SL].every((chance) => chance === 0 || chance >= 2 ** -32)
-    && (!(input.breakEvenRate && TP < 1) || BE > 0) && (!(input.slPlus?.rate && TP < 1) || plus > 0);
+  if (!input.breakEvenRate && !input.slPlus?.rate) return true;
+  const { BE, SL, "SL+": plus } = goalExitChances(input);
+  // TP starts at zero, which the generator can roll. Other exits need room for a 32-bit roll.
+  return SL < 0 || [BE, plus, SL].every((chance) => chance === 0 || chance >= 2 ** -32);
 }, { path: ["exitRates"], message: "Peluang hasil terlalu kecil untuk diacak. Gunakan persentase yang lebih besar atau nol." });
 export type GoalInput = z.infer<typeof goalInputSchema>;
 export type GoalOptions = Omit<GoalInput, keyof GoalNumbers | "breakEvenRate" | "slPlus">;
@@ -273,8 +274,12 @@ function monthlySummary(rows: GoalTrade[]) {
 export function simulateGoalCompounding(raw: GoalInput, seed: number) {
   const input = goalSchema.parse(raw);
   const rows: GoalTrade[] = [];
-  const { balances: sample, ...main } = runPath(input, seed, rows);
-  const paths = Array.from({ length: goalPathCount }, (_, index) => runPath(input, seed + index + 1));
+  const mainPath = runPath(input, seed, rows);
+  const { balances: sample, ...main } = mainPath;
+  const deterministic = input.winRate === 100 || (input.winRate === 0 && (
+    input.breakEvenRate === 100 || input.slPlus?.rate === 100 || (!input.breakEvenRate && !input.slPlus?.rate)
+  ));
+  const paths = Array.from({ length: goalPathCount }, (_, index) => deterministic ? mainPath : runPath(input, seed + index + 1));
   const successfulTrades = paths.filter(({ status }) => status === "target").map(({ trade }) => trade).sort((a, b) => a - b);
   const ruinedCount = paths.filter(({ status }) => status === "ruin").length;
   const lastTrade = Math.max(main.trade, ...paths.map(({ trade }) => trade));

@@ -110,6 +110,9 @@ describe("goal-seeking compounding", () => {
     expect(chances["SL+"]).toBeCloseTo(0.18);
     expect(formatGoalChance(0)).toBe("0,00%");
     expect(formatGoalChance(0.99999)).toBe(">99,99%");
+    expect(goalSchema.safeParse({ ...base, winRate: 0.00000001, breakEvenRate: 0 }).success).toBe(true);
+    expect(goalSchema.safeParse({ ...input, breakEvenRate: 33.3333, slPlus: { rate: 66.6667, r: 0.5 } }).success).toBe(true);
+    expect(goalSchema.safeParse({ ...input, breakEvenRate: 33.333333333333334, slPlus: { rate: 66.666666666666666, r: 0.5 } }).success).toBe(false);
     expect(goalSchema.safeParse({ ...input, winRate: 0, breakEvenRate: 99.99999999, slPlus: undefined }).success).toBe(false);
     expect(formatGoalChance(goalExitChances({ ...input, winRate: 99.999 }).BE)).toBe("<0,01%");
     const invalid = goalSchema.safeParse({ ...input, target: undefined, breakEvenRate: 70, slPlus: { rate: 40, r: 1 } });

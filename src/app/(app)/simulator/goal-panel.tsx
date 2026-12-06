@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState, useTransition, type ReactNode } from "react";
+import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import { CalendarDays, ChevronDown, Dices, RotateCcw, Settings2, Shield, Target, TrendingUp, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/field";
@@ -41,8 +41,8 @@ const fieldHelp: Record<GoalField, string> = {
 
 type GoalForm = Record<GoalField, string>;
 const exitFields = {
-  breakEvenRate: { label: "Break Even (% trade non-TP)", path: "breakEvenRate", error: "Masukkan peluang 0–100%." },
-  slPlusRate: { label: "SL+ (% trade non-TP)", path: "slPlus.rate", error: "Masukkan peluang 0–100%." },
+  breakEvenRate: { label: "Break Even (% trade non-TP)", path: "breakEvenRate", error: "Masukkan peluang 0–100%, maksimal 4 angka desimal." },
+  slPlusRate: { label: "SL+ (% trade non-TP)", path: "slPlus.rate", error: "Masukkan peluang 0–100%, maksimal 4 angka desimal." },
   slPlusR: { label: "Laba terkunci SL+ (R)", path: "slPlus.r", error: "Laba SL+ harus lebih dari 0R dan kurang dari target TP." },
 } as const;
 
@@ -53,7 +53,6 @@ function initialExits(input: GoalInput) {
     breakEvenRate: formatTarget(input.breakEvenRate ?? 20),
     slPlusRate: formatTarget(input.slPlus?.rate ?? 10),
     slPlusR: input.slPlus ? formatTarget(input.slPlus.r) : undefined,
-    slPlusDefault: "0,5",
   };
 }
 
@@ -88,6 +87,7 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
   const [applying, setApplying] = useState(false);
   const [navigating, startNavigation] = useTransition();
   const [applyError, setApplyError] = useState<string>();
+  const panel = useRef<HTMLElement>(null);
 
   const factor = currency === "IDR" ? rate : 1;
   const numericValues = Object.fromEntries(goalNumericKeys.map((key) => {
@@ -96,7 +96,7 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
     return [key, value === undefined ? undefined : D(value).div(factor).toNumber()];
   }));
   const tp = typeof numericValues.rewardRisk === "number" && numericValues.rewardRisk >= goalFields.rewardRisk.min ? numericValues.rewardRisk : initial.rewardRisk;
-  const slPlusR = exits.slPlusR ?? exits.slPlusDefault;
+  const slPlusR = exits.slPlusR ?? formatTarget(tp <= 0.5 ? tp / 2 : 0.5);
   const parsed = goalSchema.safeParse({
     ...numericValues, ...options,
     ...(exits.breakEven ? { breakEvenRate: parseSimulationNumber(exits.breakEvenRate) ?? null } : {}),
@@ -185,7 +185,7 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
       });
       const body = await response.json();
       if (response.ok && body.ok) {
-        startNavigation(() => router.push("/roadmap"));
+        if (panel.current) startNavigation(() => router.push("/roadmap"));
         return;
       }
       setApplyError(body.error ?? "Gagal menerapkan simulasi ke Roadmap");
@@ -222,9 +222,7 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
       <input type="checkbox" className="size-4 shrink-0 accent-cyan-400" checked={exits[name]} onChange={(event) => {
         const checked = event.target.checked;
         setPreset(undefined);
-        setExits((previous) => ({ ...previous, [name]: checked,
-          slPlusDefault: name === "slPlus" && checked ? formatTarget(tp <= 0.5 ? tp / 2 : 0.5) : previous.slPlusDefault,
-        }));
+        setExits((previous) => ({ ...previous, [name]: checked }));
       }} />{label}
     </label>;
   }
@@ -255,7 +253,7 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
   const expectancy = input && chances ? goalInitialExpectancy(input, chances) : null;
 
   return (
-    <section id="monte-carlo" className="min-w-0 scroll-mt-20 text-slate-100" aria-label="Simulasi target dan risiko">
+    <section ref={panel} id="monte-carlo" className="min-w-0 scroll-mt-20 text-slate-100" aria-label="Simulasi target dan risiko">
       <header className={`${goalCard} mb-5 flex flex-wrap items-center justify-between gap-3 px-4 py-3`}>
         <div className="flex min-w-0 items-center gap-3">
           <div className="grid size-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-emerald-500 to-cyan-600 text-white"><Target className="size-5" aria-hidden /></div>
@@ -335,10 +333,10 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
                 {exitToggle("breakEven", "Break Even")}{exitToggle("slPlus", "SL+")}
               </div>
               {exits.breakEven || exits.slPlus ? <>
-                <p className="text-[11px] text-slate-400">BE keluar di harga masuk; SL+ mengunci laba. Peluang opsi dihitung dari trade yang tidak mencapai TP. Biaya tetap dipotong, jadi hasil bersih bisa negatif.</p>
+                <p className="text-[11px] text-slate-400">BE keluar di harga masuk; SL+ mengunci laba. Peluang opsi dihitung dari trade yang tidak mencapai TP (maksimal 4 angka desimal). Biaya tetap dipotong, jadi hasil bersih bisa negatif.</p>
                 <div className="grid grid-cols-2 gap-2.5">
                   {exits.breakEven ? exitField("breakEvenRate") : null}
-                  {exits.slPlus ? <>{exitField("slPlusRate")}{exitField("slPlusR", "1R = risiko per trade.")}</> : null}
+                  {exits.slPlus ? <>{exitField("slPlusRate")}{exitField("slPlusR", "1R = risiko per trade. Nilai otomatis mengikuti target TP sampai kamu mengubahnya.")}</> : null}
                 </div>
                 {exitRateError ? <p id="goal-exit-rates-error" className="text-xs text-rose-300" role="alert">{exitRateError}</p> : null}
                 {chances ? <p className="text-[11px] text-slate-300">
@@ -398,8 +396,12 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
             {applyError && <p className="text-xs text-rose-300" role="alert">{applyError}</p>}
             <Button disabled={!canApply} onClick={applyToRoadmap}>{applying || navigating ? "Menerapkan…" : "Terapkan ke Roadmap"}</Button>
           </div>
-          {completed?.result && !current ? <p className="text-xs text-slate-400" role="status">Hasil di bawah memakai pengaturan sebelumnya.</p> : null}
-          {completed?.result ? <GoalResults result={completed.result} input={completed.input} currency={currency} factor={factor} canExport={canExport} /> : null}
+          {completed?.result && !current ? <p className="text-xs text-slate-400" role="status">
+            {isPending ? "Menghitung ulang. Hasil di bawah masih memakai pengaturan sebelumnya." : "Pengaturan tidak valid. Hasil di bawah masih memakai pengaturan sebelumnya."}
+          </p> : null}
+          {completed?.result ? <div className="space-y-4" aria-busy={isPending || undefined}>
+            <GoalResults result={completed.result} input={completed.input} currency={currency} factor={factor} canExport={canExport} />
+          </div> : null}
           {!completed?.result && isPending ? <p className={`${goalCard} p-5 text-sm text-slate-400`} role="status">Menjalankan simulasi…</p> : null}
           {current && !current.result ? <p className={`${goalCard} p-5 text-sm text-rose-300`} role="alert">Simulasi gagal. Pilih Simulasi ulang untuk mencoba lagi.</p> : null}
         </div>
