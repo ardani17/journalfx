@@ -22,8 +22,8 @@ const legend = [
   ["#34d399", "Saldo akun"], ["#fbbf24", "Saldo + WD"], ["#22d3ee", "Median P50"], ["#a78bfa", "Rentang P10–P90"],
 ] as const;
 
-export function GoalResults({ result, input, currency, factor }: {
-  result: GoalResult; input: GoalInput; currency: GoalCurrency; factor: number;
+export function GoalResults({ result, input, currency, factor, canExport }: {
+  result: GoalResult; input: GoalInput; currency: GoalCurrency; factor: number; canExport: boolean;
 }) {
   const money = (value: number) => currency === "IDR" ? fmtIDR(value * factor) : fmtUSD(value);
   const target = currency === "USD" ? fmtUSD(input.target, { exact: true }) : money(input.target);
@@ -63,7 +63,7 @@ export function GoalResults({ result, input, currency, factor }: {
       <Metric title="Peluang sukses" value={pct(100 * reachedCount / goalPathCount)} icon={Sparkles} tone="cyan"
         detail={`${reachedCount}/${goalPathCount} jalur · Ruin ${pct(100 * ruinedCount / goalPathCount)}`} />
       <Metric title="Max drawdown" value={`${main.maxDrawdown > 0 ? "−" : ""}${pct(main.maxDrawdown, 2)}`} icon={Activity} tone="red"
-        detail={`${fmtNum(main.wins, 0)} W / ${fmtNum(main.trade - main.wins, 0)} L${main.trade > 0 ? ` · WR ${pct(100 * main.wins / main.trade)}` : ""}`} />
+        detail={`${fmtNum(main.exits.TP, 0)} TP / ${fmtNum(main.exits.SL, 0)} SL / ${fmtNum(main.exits.BE, 0)} BE / ${fmtNum(main.exits["SL+"], 0)} SL+${main.trade > 0 ? ` · TP aktual ${pct(100 * main.exits.TP / main.trade)}` : ""}`} />
     </div>
 
     <section className={`${goalCard} grid grid-cols-1 gap-2.5 p-3 sm:grid-cols-3`} aria-label="Distribusi waktu ke target">
@@ -109,7 +109,8 @@ export function GoalResults({ result, input, currency, factor }: {
       </div>
     </section>
 
-    <GoalHistory result={result} currency={currency} factor={factor} money={money} />
+    <GoalHistory result={result} currency={currency} factor={factor} money={money} canExport={canExport}
+      breakEven={input.breakEvenRate !== undefined} slPlus={input.slPlus !== undefined} />
   </>;
 }
 

@@ -1,13 +1,13 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState, useTransition, type ReactNode } from "react";
+import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import { CalendarDays, ChevronDown, Dices, RotateCcw, Settings2, Shield, Target, TrendingUp, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/field";
 import { formatFxEstimate, type JisdorQuote } from "@/lib/finance/exchange";
 import {
-  goalFields, goalNumericKeys, goalPathCount, goalPresets, goalSchema,
+  formatGoalChance, goalExitChances, goalFields, goalInitialExpectancy, goalNumericKeys, goalPathCount, goalPresets, goalSchema,
   type GoalField, type GoalInput, type GoalOptions,
 } from "@/lib/finance/goal-compounding";
 import { monteCarloEquityStorageKey, parseMonteCarloEquity } from "@/lib/finance/trading-capital";
@@ -29,8 +29,8 @@ const fieldHelp: Record<GoalField, string> = {
   tradesPerDay: "Rata-rata jumlah transaksi dalam satu hari trading. Jika diisi 3, maka 30 trade setara 10 hari trading. Angka ini juga memengaruhi jadwal penarikan.",
   maxTrades: "Batas jumlah transaksi untuk setiap jalur simulasi. Jalur bisa berhenti lebih cepat jika target tercapai atau saldo turun ke 10% modal awal atau kurang.",
   risk: "Porsi saldo yang berisiko hilang jika satu trade kalah. Jika saldo Rp10 juta dan risiko 1%, kerugiannya Rp100.000 sebelum biaya.",
-  rewardRisk: "Perbandingan laba saat menang dengan rugi saat kalah. Isi 2 untuk rasio 1:2. Jika risikonya Rp100.000, trade yang menang menghasilkan Rp200.000 dan yang kalah merugi Rp100.000, sebelum biaya.",
-  winRate: "Perkiraan peluang satu trade menang. Jika diisi 55%, rata-ratanya sekitar 55 kemenangan dari 100 trade. Hasil tiap jalur bisa berbeda.",
+  rewardRisk: "Perbandingan laba saat TP dengan kerugian saat SL. Isi 2 untuk rasio 1:2. Jika risikonya Rp100.000, TP menghasilkan Rp200.000 dan SL merugi Rp100.000, sebelum biaya.",
+  winRate: "Peluang satu trade ditutup di Take Profit (TP). Jika diisi 55%, rata-ratanya sekitar 55 dari 100 trade ditutup di TP. SL+ tidak termasuk dalam angka ini.",
   withdrawalRate: "Bagian dari laba pada periode tersebut yang ditarik. Jika labanya Rp200.000 dan porsinya 25%, nominal penarikan yang dihitung adalah Rp50.000, dengan tetap mengikuti saldo minimum.",
   withdrawalAmount: "Nominal yang ingin ditarik setiap periode. Penarikan dibatasi oleh laba periode tersebut dan saldo minimum yang harus tersisa.",
   withdrawalFloor: "Saldo yang harus tersisa setelah penarikan. Jika saldo Rp1.100.000 dan batasnya Rp1.000.000, penarikan maksimal Rp100.000, selama labanya cukup.",
@@ -40,6 +40,29 @@ const fieldHelp: Record<GoalField, string> = {
 };
 
 type GoalForm = Record<GoalField, string>;
+const exitFields = {
+  breakEvenRate: { label: "Break Even (% trade non-TP)", path: "breakEvenRate", error: "Masukkan peluang 0–100%, maksimal 4 angka desimal." },
+  slPlusRate: { label: "SL+ (% trade non-TP)", path: "slPlus.rate", error: "Masukkan peluang 0–100%, maksimal 4 angka desimal." },
+  slPlusR: { label: "Laba terkunci SL+ (R)", path: "slPlus.r", error: "Laba SL+ harus lebih dari 0R dan kurang dari target TP." },
+} as const;
+
+function initialExits(input: GoalInput) {
+  return {
+    breakEven: input.breakEvenRate !== undefined,
+    slPlus: input.slPlus !== undefined,
+    breakEvenRate: formatTarget(input.breakEvenRate ?? 20),
+    slPlusRate: formatTarget(input.slPlus?.rate ?? 10),
+    slPlusR: input.slPlus ? formatTarget(input.slPlus.r) : undefined,
+  };
+}
+
+function parseExitRate(value: string, saved?: number) {
+  // Existing plans keep their original precision; constrain only newly entered rates.
+  const normalized = normalizeNumericInput(value);
+  if (normalized === undefined) return null;
+  if (saved !== undefined && D(normalized).eq(saved)) return saved;
+  return (normalized.split(".")[1]?.replace(/0+$/, "").length ?? 0) <= 4 ? parseSimulationNumber(normalized) ?? null : null;
+}
 
 function formatAmount(value: number, factor: number) {
   return formatTarget(D(value).times(factor));
@@ -63,6 +86,7 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
   const router = useRouter();
   const [form, setForm] = useState(() => initialForm(initial));
   const [options, setOptions] = useState(() => initialOptions(initial));
+  const [exits, setExits] = useState(() => initialExits(initial));
   const [currency, setCurrency] = useState<GoalCurrency>("USD");
   const [rate, setRate] = useState(() => Number(quote?.rate) || fallbackRate);
   const [rateText, setRateText] = useState(() => formatTarget(rate));
@@ -71,6 +95,7 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
   const [applying, setApplying] = useState(false);
   const [navigating, startNavigation] = useTransition();
   const [applyError, setApplyError] = useState<string>();
+  const panel = useRef<HTMLElement>(null);
 
   const factor = currency === "IDR" ? rate : 1;
   const numericValues = Object.fromEntries(goalNumericKeys.map((key) => {
@@ -78,8 +103,12 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
     const value = normalizeNumericInput(form[key], true);
     return [key, value === undefined ? undefined : D(value).div(factor).toNumber()];
   }));
+  const tp = typeof numericValues.rewardRisk === "number" && numericValues.rewardRisk >= goalFields.rewardRisk.min ? numericValues.rewardRisk : initial.rewardRisk;
+  const slPlusR = exits.slPlusR ?? formatTarget(tp <= 0.5 ? tp / 2 : 0.5);
   const parsed = goalSchema.safeParse({
     ...numericValues, ...options,
+    ...(exits.breakEven ? { breakEvenRate: parseExitRate(exits.breakEvenRate, initial.breakEvenRate) } : {}),
+    ...(exits.slPlus ? { slPlus: { rate: parseExitRate(exits.slPlusRate, initial.slPlus?.rate), r: parseSimulationNumber(slPlusR) } } : {}),
     withdrawalRate: options.withdrawalSchedule !== "NONE" && options.withdrawalType === "PERCENT" ? numericValues.withdrawalRate : initial.withdrawalRate,
     withdrawalAmount: options.withdrawalSchedule !== "NONE" && options.withdrawalType === "FIXED" ? numericValues.withdrawalAmount : initial.withdrawalAmount,
     withdrawalFloor: options.withdrawalSchedule !== "NONE" ? numericValues.withdrawalFloor : initial.withdrawalFloor,
@@ -91,8 +120,8 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
   const { completed, current, isPending } = useGoalSimulation(input, seed);
   const rateNumber = parseSimulationNumber(rateText, true);
   const validRate = rateNumber !== undefined && rateNumber >= 1 && rateNumber <= 1e9;
-  const canApply = current?.result !== undefined
-    && (currency === "USD" || validRate) && !applying && !navigating;
+  const canExport = current?.result !== undefined && (currency === "USD" || (validRate && rateNumber === rate));
+  const canApply = canExport && !applying && !navigating;
 
   useEffect(() => {
     if (window.location.hash !== "#monte-carlo") return;
@@ -138,6 +167,7 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
     setPreset(id);
     setForm(initialForm(next, id ? factor : 1));
     setOptions(initialOptions(next));
+    setExits(initialExits(next));
     if (!id) setCurrency("USD");
   }
 
@@ -155,6 +185,16 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
     if (!canApply || !input) return;
     setApplying(true);
     setApplyError(undefined);
+    let leaving = false;
+    const navigationWatch = new AbortController();
+    const { signal } = navigationWatch;
+    window.addEventListener("popstate", () => { leaving = true; }, { signal });
+    document.addEventListener("click", (event) => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
+      if (link && (!link.target || link.target === "_self") && link.origin === window.location.origin
+        && !link.hasAttribute("download") && (link.pathname !== window.location.pathname || link.search !== window.location.search)) leaving = true;
+    }, { signal, capture: true });
     try {
       const response = await fetch("/api/roadmap", {
         method: "PATCH",
@@ -163,13 +203,15 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
       });
       const body = await response.json();
       if (response.ok && body.ok) {
-        startNavigation(() => router.push("/roadmap"));
+        if (window.location.pathname === "/roadmap") router.refresh();
+        else if (!leaving && panel.current) startNavigation(() => router.push("/roadmap"));
         return;
       }
       setApplyError(body.error ?? "Gagal menerapkan simulasi ke Roadmap");
     } catch {
       setApplyError("Tidak dapat menghubungi server");
     } finally {
+      navigationWatch.abort();
       setApplying(false);
     }
   }
@@ -182,25 +224,56 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
     const description = amount && !invalid && currency === "USD" && typeof numericValues[name] === "number"
       ? formatFxEstimate(numericValues[name], "USD", quote)?.replace("≈ Rp", "≈ Rp ") : null;
     const range = `${formatTarget(meta.min * (amount ? factor : 1))}–${formatTarget(meta.max * (amount ? factor : 1))}`;
-    return <Field key={name} label={meta.label + (amount ? ` (${currency})` : "")} htmlFor={id}
-      error={invalid ? `Masukkan ${"integer" in meta ? "bilangan bulat" : "angka"} ${range}.` : undefined}>
+    return <Field key={name} label={meta.label + (amount ? ` (${currency})` : "")} htmlFor={id}>
       <Input id={id} className={inputStyle} inputMode={"integer" in meta ? "numeric" : "decimal"}
-        aria-invalid={invalid || undefined} aria-describedby={description ? `${id}-fx` : undefined}
+        aria-invalid={invalid || undefined} aria-describedby={invalid ? `${id}-error` : description ? `${id}-fx` : undefined}
         value={form[name]} onChange={(event) => update(name, event.target.value)} onBlur={() => {
           const value = amount ? normalizeNumericInput(form[name], true) : parseSimulationNumber(form[name], name === "maxTrades");
           if (value !== undefined) setForm((current) => ({ ...current, [name]: formatTarget(value) }));
         }} />
       {description ? <span id={`${id}-fx`} className="break-words text-[10px] text-slate-400">{description}</span> : null}
       {showHelp ? <SettingHelp label={meta.label}>{fieldHelp[name]}</SettingHelp> : null}
+      {invalid ? <p id={`${id}-error`} className="text-xs text-loss" role="alert">Masukkan {"integer" in meta ? "bilangan bulat" : "angka"} {range}.</p> : null}
+    </Field>;
+  }
+
+  function exitToggle(name: "breakEven" | "slPlus", label: string) {
+    return <label className="flex items-center gap-2 text-xs text-slate-300">
+      <input type="checkbox" className="size-4 shrink-0 accent-cyan-400" checked={exits[name]} onChange={(event) => {
+        const checked = event.target.checked;
+        setPreset(undefined);
+        setExits((previous) => ({ ...previous, [name]: checked }));
+      }} />{label}
+    </label>;
+  }
+
+  const exitRateError = parsed.success ? undefined : parsed.error.issues.find((issue) => issue.path[0] === "exitRates")?.message;
+
+  function exitField(name: keyof typeof exitFields, help?: string) {
+    const { label, path, error } = exitFields[name];
+    const id = `goal-${name}`;
+    const invalid = !parsed.success && parsed.error.issues.some((issue) => issue.path.join(".") === path);
+    const combinedError = name !== "slPlusR" && !!exitRateError;
+    const description = [invalid ? `${id}-error` : help && `${id}-hint`, combinedError && "goal-exit-rates-error"].filter(Boolean).join(" ");
+    return <Field label={label} htmlFor={id}>
+      <Input id={id} className={inputStyle} inputMode="decimal" value={name === "slPlusR" ? slPlusR : exits[name]}
+        aria-invalid={invalid || combinedError || undefined} aria-describedby={description || undefined}
+        onChange={(event) => {
+          const value = event.target.value;
+          setPreset(undefined);
+          setExits((previous) => ({ ...previous, [name]: value }));
+        }} />
+      {invalid ? <p id={`${id}-error`} className="text-xs text-loss" role="alert">{error}</p>
+        : help ? <p id={`${id}-hint`} className="text-[11px] text-faint">{help}</p> : null}
     </Field>;
   }
 
   const growth = input && input.target / input.capital;
-  const expectancy = input ? (input.winRate / 100 * input.rewardRisk - (1 - input.winRate / 100)) * input.risk
-    - (input.feeType === "PERCENT" ? input.feeRate : input.feeAmount / input.capital * 100) : null;
+  const chances = input ? goalExitChances(input) : null;
+  const expectancy = input && chances ? goalInitialExpectancy(input, chances) : null;
 
   return (
-    <section id="monte-carlo" className="min-w-0 scroll-mt-20 text-slate-100" aria-label="Simulasi target dan risiko">
+    <section ref={panel} id="monte-carlo" className="min-w-0 scroll-mt-20 text-slate-100" aria-label="Simulasi target dan risiko">
       <header className={`${goalCard} mb-5 flex flex-wrap items-center justify-between gap-3 px-4 py-3`}>
         <div className="flex min-w-0 items-center gap-3">
           <div className="grid size-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-emerald-500 to-cyan-600 text-white"><Target className="size-5" aria-hidden /></div>
@@ -212,15 +285,15 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
         <div className="flex min-w-0 max-w-full items-center gap-1.5 overflow-x-auto py-0.5" role="group" aria-label="Preset simulasi">
           {goalPresets.map(({ id, label, input: example }) => <Button key={id} size="sm" variant="outline" aria-pressed={preset === id}
             className={`h-7 shrink-0 px-2 ${preset === id ? "ring-1 ring-inset ring-current" : ""} ${id === "challenge" ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300" : id === "conservative" ? "text-cyan-300" : "text-amber-300"}`}
-            onClick={() => load({ ...example, market: options.market }, id)}>{label}</Button>)}
-          <Button size="icon" variant="outline" className="size-7 shrink-0 text-slate-300" aria-label="Reset parameter" onClick={() => load(initial)}>
+            disabled={applying || navigating} onClick={() => load({ ...example, market: options.market }, id)}>{label}</Button>)}
+          <Button size="icon" variant="outline" className="size-7 shrink-0 text-slate-300" aria-label="Reset parameter" disabled={applying || navigating} onClick={() => load(initial)}>
             <RotateCcw className="size-3.5" aria-hidden />
           </Button>
         </div>
       </header>
 
       <div className="grid min-w-0 items-start gap-5 min-[1100px]:grid-cols-[minmax(18rem,1fr)_minmax(0,2fr)]">
-        <div className={`${goalCard} min-w-0 space-y-3 p-4 sm:p-5`}>
+        <fieldset disabled={applying || navigating} className={`${goalCard} min-w-0 space-y-3 p-4 sm:p-5`}>
           <div className="space-y-1 border-b border-[#1e2634] pb-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="flex items-center gap-2 text-xs font-bold tracking-wide text-slate-300 uppercase"><Settings2 className="size-4 text-cyan-400" aria-hidden /> Konfigurasi simulasi</h2>
@@ -246,7 +319,7 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
                 <Dices className="size-3.5" aria-hidden /> Simulasi ulang
               </Button>
             </div>
-            <SettingHelp label="simulasi ulang">Simulator mencoba {goalPathCount} urutan menang dan kalah untuk memperkirakan peluang mencapai target. Simulasi ulang mengacak urutannya dengan pengaturan yang sama.</SettingHelp>
+            <SettingHelp label="simulasi ulang">Simulator mencoba {goalPathCount} urutan hasil trade untuk memperkirakan peluang mencapai target. Simulasi ulang mengacak urutannya dengan pengaturan yang sama.</SettingHelp>
           </div>
 
           <ConfigGroup icon={<Target className="size-3.5" aria-hidden />} title="Target saldo & waktu" color="text-emerald-400"
@@ -269,11 +342,29 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
             extra={expectancy !== null ? <span className={expectancy >= 0 ? "text-emerald-300" : "text-rose-300"}>{expectancy >= 0 ? "+" : ""}{fmtNum(expectancy, 2)}% / trade awal</span> : null}>
             {field("risk")}{field("rewardRisk")}
             <div className="col-span-2 grid grid-cols-[minmax(0,1fr)_5.5rem] items-end gap-x-3 gap-y-1.5">
-              <input type="range" min="0" max="100" step="0.1" aria-label="Geser win rate" className="mb-2.5 w-full accent-cyan-400"
+              <input type="range" min="0" max="100" step="0.1" aria-label="Geser peluang TP" className="mb-2.5 w-full accent-cyan-400"
                 value={Math.min(100, Math.max(0, Number(numericValues.winRate ?? initial.winRate)))}
                 onChange={(event) => update("winRate", formatTarget(event.target.valueAsNumber))} />
               {field("winRate", false)}
               <div className="col-span-2"><SettingHelp label={goalFields.winRate.label}>{fieldHelp.winRate}</SettingHelp></div>
+            </div>
+            <div className="col-span-2 space-y-2 border-t border-[#1e2634] pt-2.5">
+              <div className="flex flex-wrap gap-x-5 gap-y-2">
+                {exitToggle("breakEven", "Break Even")}{exitToggle("slPlus", "SL+")}
+              </div>
+              {exits.breakEven || exits.slPlus ? <>
+                <p className="text-[11px] text-slate-400">BE keluar di harga masuk; SL+ mengunci laba. Peluang opsi dihitung dari trade yang tidak mencapai TP (maksimal 4 angka desimal). Biaya tetap dipotong, jadi hasil bersih bisa negatif.</p>
+                <div className="grid grid-cols-2 gap-2.5">
+                  {exits.breakEven ? exitField("breakEvenRate") : null}
+                  {exits.slPlus ? <>{exitField("slPlusRate")}{exitField("slPlusR", exits.slPlusR === undefined ? "1R = risiko per trade. Nilai otomatis mengikuti target TP sampai kamu mengubahnya." : "1R = risiko per trade.")}</> : null}
+                </div>
+                {exitRateError ? <p id="goal-exit-rates-error" className="text-xs text-rose-300" role="alert">{exitRateError}</p> : null}
+                {chances ? <p className="text-[11px] text-slate-300">
+                  Peluang akhir: TP {formatGoalChance(chances.TP)} · SL {formatGoalChance(chances.SL)}
+                  {exits.breakEven ? ` · BE ${formatGoalChance(chances.BE)}` : ""}
+                  {exits.slPlus ? ` · SL+ ${formatGoalChance(chances["SL+"])}` : ""}
+                </p> : null}
+              </> : null}
             </div>
           </ConfigGroup>
 
@@ -318,14 +409,19 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
             {options.throttle ? field("throttleAt") : null}
           </ConfigGroup>
           {!input ? <p className="text-xs text-amber-300" role="status">Lengkapi parameter untuk memperbarui hasil.</p> : null}
-        </div>
+        </fieldset>
 
-        <div className="min-w-0 space-y-4" aria-busy={isPending || undefined}>
+        <div className="min-w-0 space-y-4">
           <div className="flex flex-wrap items-center justify-end gap-2">
             {applyError && <p className="text-xs text-rose-300" role="alert">{applyError}</p>}
             <Button disabled={!canApply} onClick={applyToRoadmap}>{applying || navigating ? "Menerapkan…" : "Terapkan ke Roadmap"}</Button>
           </div>
-          {completed?.result ? <GoalResults result={completed.result} input={completed.input} currency={currency} factor={factor} /> : null}
+          {completed?.result && !current ? <p className="text-xs text-slate-400" role="status">
+            {isPending ? "Menghitung ulang. Hasil di bawah masih memakai pengaturan sebelumnya." : "Pengaturan tidak valid. Hasil di bawah masih memakai pengaturan sebelumnya."}
+          </p> : null}
+          {completed?.result ? <div className="space-y-4" aria-busy={isPending || undefined}>
+            <GoalResults result={completed.result} input={completed.input} currency={currency} factor={factor} canExport={canExport} />
+          </div> : null}
           {!completed?.result && isPending ? <p className={`${goalCard} p-5 text-sm text-slate-400`} role="status">Menjalankan simulasi…</p> : null}
           {current && !current.result ? <p className={`${goalCard} p-5 text-sm text-rose-300`} role="alert">Simulasi gagal. Pilih Simulasi ulang untuk mencoba lagi.</p> : null}
         </div>

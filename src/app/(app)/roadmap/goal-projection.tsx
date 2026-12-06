@@ -1,10 +1,11 @@
 "use client";
 
 import { createContext, useContext, type ReactNode } from "react";
-import { goalPathCount, type GoalInput, type GoalPlan, type GoalResult } from "@/lib/finance/goal-compounding";
+import { formatGoalChance, goalExitChances, goalPathCount, type GoalInput, type GoalPlan, type GoalResult } from "@/lib/finance/goal-compounding";
 import { formatGoalDuration } from "@/lib/finance/goal-duration";
 import { projectedGoalMilestones } from "@/lib/finance/roadmap";
 import { D, fmtNum, fmtUSD } from "@/lib/money";
+import { formatLocalizedNumber } from "@/lib/number-input";
 import { useGoalSimulation } from "../simulator/use-goal-simulation";
 
 const GoalProjection = createContext<{
@@ -47,13 +48,16 @@ export function GoalProjectionFacts() {
   const { result, input, isPending } = projection;
   const pct = (count: number) => `${fmtNum(100 * count / goalPathCount, 1)}%`;
   const medianTrades = result?.timePercentiles?.[1];
+  const chances = goalExitChances(input);
   const rows = [
     ["Modal Awal", fmtUSD(input.capital, { exact: true })],
     ["Target Akhir", fmtUSD(input.target, { exact: true })],
     ["Risiko per trade", `${fmtNum(input.risk)}%`],
-    ["Win rate", `${fmtNum(input.winRate, 1)}%`],
-    ["Rasio risiko terhadap imbal hasil", `1:${fmtNum(input.rewardRisk, 2)}`],
+    ["Peluang TP", formatGoalChance(chances.TP)],
+    ["Rasio risiko terhadap imbal hasil", `1:${formatLocalizedNumber(input.rewardRisk)}`],
   ];
+  if (input.breakEvenRate !== undefined) rows.push(["Break Even", `${formatGoalChance(chances.BE)} dari semua trade`]);
+  if (input.slPlus) rows.push(["SL+", `${formatGoalChance(chances["SL+"])} dari semua trade · +${formatLocalizedNumber(input.slPlus.r)}R`]);
   if (result) rows.push(
     ["Peluang sukses", `${pct(result.reachedCount)} · ${result.reachedCount}/${goalPathCount} jalur`],
     ["Risiko ruin", pct(result.ruinedCount)],
@@ -64,7 +68,7 @@ export function GoalProjectionFacts() {
       {rows.map(([label, value]) => (
         <div key={label} className="flex justify-between gap-3 border-b border-line-soft py-1.5">
           <dt className="text-faint">{label}</dt>
-          <dd className="tnum break-words text-right font-semibold text-ink">{value}</dd>
+          <dd className="tnum min-w-0 break-words text-right font-semibold text-ink">{value}</dd>
         </div>
       ))}
       {!result && (
