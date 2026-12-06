@@ -8,6 +8,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/) / releases are tagged `v
 
 ## [Unreleased]
 
+## [1.4.14] — 2026-12-07
+
 ### Added
 
 - Enable Break Even and SL+ independently in Compounding Simulation. Both are off by default and draw from the share of trades that do not reach Take Profit. Break Even closes at the entry price and SL+ locks in a configurable gain; trading costs still apply.
