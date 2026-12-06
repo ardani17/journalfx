@@ -58,9 +58,15 @@ export const goalSchema = goalInputSchema.refine(({ breakEvenRate, slPlus }) => 
   }).safeParse(value).success,
 }).refine((input) => {
   if (!input.breakEvenRate && !input.slPlus?.rate) return true;
-  const { BE, SL, "SL+": plus } = goalExitChances(input);
-  // TP starts at zero, which the generator can roll. Other exits need room for a 32-bit roll.
-  return SL < 0 || [BE, plus, SL].every((chance) => chance === 0 || chance >= 2 ** -32);
+  const chances = goalExitChances(input);
+  const { breakEvenAt, slPlusAt } = goalExitThresholds(chances);
+  // The roll is k / 2^32. Count the integers in each half-open interval.
+  const slots = (start: number, end: number) => Math.ceil(end * 2 ** 32) - Math.ceil(start * 2 ** 32);
+  return chances.SL < 0 || chances.TP === 1 || (
+    (!input.breakEvenRate || slots(chances.TP, breakEvenAt) > 0)
+    && (!input.slPlus?.rate || slots(breakEvenAt, slPlusAt) > 0)
+    && (chances.SL === 0 || slots(slPlusAt, 1) > 0)
+  );
 }, { path: ["exitRates"], message: "Peluang hasil terlalu kecil untuk diacak. Gunakan persentase yang lebih besar atau nol." });
 export type GoalInput = z.infer<typeof goalInputSchema>;
 export type GoalOptions = Omit<GoalInput, keyof GoalNumbers | "breakEvenRate" | "slPlus">;
@@ -116,6 +122,12 @@ export function goalExitChances(input: GoalInput) {
   const beRate = input.breakEvenRate ?? 0;
   const plusRate = input.slPlus?.rate ?? 0;
   return { TP, BE: remaining * (beRate / 100), "SL+": remaining * (plusRate / 100), SL: remaining * (remainingExitRate(beRate, plusRate).toNumber() / 100) };
+}
+
+function goalExitThresholds(chances: ReturnType<typeof goalExitChances>) {
+  const breakEvenAt = chances.SL === 0 && chances["SL+"] === 0 ? 1 : chances.TP + chances.BE;
+  const slPlusAt = chances.SL === 0 ? 1 : breakEvenAt + chances["SL+"];
+  return { breakEvenAt, slPlusAt };
 }
 
 export function formatGoalChance(chance: number) {
@@ -179,8 +191,7 @@ function runPath(input: GoalInput, seed: number, sample?: GoalTrade[]) {
   const multiples = exitMultiples(input);
   const factors = { TP: riskFraction.times(multiples.TP), SL: riskFraction.negated(), BE: zero, "SL+": riskFraction.times(multiples["SL+"]) };
   const chances = goalExitChances(input);
-  const breakEvenAt = chances.SL === 0 && chances["SL+"] === 0 ? 1 : chances.TP + chances.BE;
-  const slPlusAt = chances.SL === 0 ? 1 : breakEvenAt + chances["SL+"];
+  const { breakEvenAt, slPlusAt } = goalExitThresholds(chances);
   const feeFraction = D(input.feeRate).div(100);
   const fixedFee = D(input.feeAmount);
   const withdrawalFraction = D(input.withdrawalRate).div(100);

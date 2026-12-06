@@ -180,6 +180,8 @@ for (const viewport of [
         const target = goal.getByLabel("Target saldo (USD)");
         await target.fill("700");
         const tp = goal.getByLabel("Peluang TP (%)", { exact: true });
+        await tp.fill("101");
+        await expect(tp).toHaveAccessibleDescription("Masukkan angka 0–100.");
         await tp.fill("100");
         await goal.getByLabel("Jadwal penarikan").selectOption("DAILY");
         await goal.getByLabel("Saldo minimum untuk WD (USD)").fill("0");
@@ -296,7 +298,10 @@ for (const viewport of [
         const apply = page.getByRole("button", { name: "Terapkan ke Roadmap" });
         await page.getByRole("button", { name: "IDR (Rp)", exact: true }).click();
         const rate = page.getByLabel("Kurs 1 USD ke IDR", { exact: true });
+        await expect(apply).toBeEnabled();
         await rate.fill("20.000");
+        await expect(apply).toBeDisabled();
+        await expect(page.getByRole("button", { name: "Ekspor semua trade ke CSV" })).toBeDisabled();
         await rate.press("Tab");
         const target = page.getByLabel("Target saldo (IDR)", { exact: true });
         await target.fill("");

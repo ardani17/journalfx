@@ -58,10 +58,10 @@ function initialExits(input: GoalInput) {
 
 function parseExitRate(value: string, saved?: number) {
   // Existing plans keep their original precision; constrain only newly entered rates.
-  if (saved !== undefined && value === formatTarget(saved)) return saved;
   const normalized = normalizeNumericInput(value);
-  return normalized !== undefined && (normalized.split(".")[1]?.replace(/0+$/, "").length ?? 0) <= 4
-    ? parseSimulationNumber(normalized) ?? null : null;
+  if (normalized === undefined) return null;
+  if (saved !== undefined && D(normalized).eq(saved)) return saved;
+  return (normalized.split(".")[1]?.replace(/0+$/, "").length ?? 0) <= 4 ? parseSimulationNumber(normalized) ?? null : null;
 }
 
 function formatAmount(value: number, factor: number) {
@@ -120,7 +120,7 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
   const { completed, current, isPending } = useGoalSimulation(input, seed);
   const rateNumber = parseSimulationNumber(rateText, true);
   const validRate = rateNumber !== undefined && rateNumber >= 1 && rateNumber <= 1e9;
-  const canExport = current?.result !== undefined && (currency === "USD" || validRate);
+  const canExport = current?.result !== undefined && (currency === "USD" || (validRate && rateNumber === rate));
   const canApply = canExport && !applying && !navigating;
 
   useEffect(() => {
@@ -203,7 +203,8 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
       });
       const body = await response.json();
       if (response.ok && body.ok) {
-        if (!leaving && panel.current) startNavigation(() => router.push("/roadmap"));
+        if (window.location.pathname === "/roadmap") router.refresh();
+        else if (!leaving && panel.current) startNavigation(() => router.push("/roadmap"));
         return;
       }
       setApplyError(body.error ?? "Gagal menerapkan simulasi ke Roadmap");
@@ -223,16 +224,16 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
     const description = amount && !invalid && currency === "USD" && typeof numericValues[name] === "number"
       ? formatFxEstimate(numericValues[name], "USD", quote)?.replace("≈ Rp", "≈ Rp ") : null;
     const range = `${formatTarget(meta.min * (amount ? factor : 1))}–${formatTarget(meta.max * (amount ? factor : 1))}`;
-    return <Field key={name} label={meta.label + (amount ? ` (${currency})` : "")} htmlFor={id}
-      error={invalid ? `Masukkan ${"integer" in meta ? "bilangan bulat" : "angka"} ${range}.` : undefined}>
+    return <Field key={name} label={meta.label + (amount ? ` (${currency})` : "")} htmlFor={id}>
       <Input id={id} className={inputStyle} inputMode={"integer" in meta ? "numeric" : "decimal"}
-        aria-invalid={invalid || undefined} aria-describedby={description ? `${id}-fx` : undefined}
+        aria-invalid={invalid || undefined} aria-describedby={invalid ? `${id}-error` : description ? `${id}-fx` : undefined}
         value={form[name]} onChange={(event) => update(name, event.target.value)} onBlur={() => {
           const value = amount ? normalizeNumericInput(form[name], true) : parseSimulationNumber(form[name], name === "maxTrades");
           if (value !== undefined) setForm((current) => ({ ...current, [name]: formatTarget(value) }));
         }} />
       {description ? <span id={`${id}-fx`} className="break-words text-[10px] text-slate-400">{description}</span> : null}
       {showHelp ? <SettingHelp label={meta.label}>{fieldHelp[name]}</SettingHelp> : null}
+      {invalid ? <p id={`${id}-error`} className="text-xs text-loss" role="alert">Masukkan {"integer" in meta ? "bilangan bulat" : "angka"} {range}.</p> : null}
     </Field>;
   }
 
