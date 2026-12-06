@@ -212,6 +212,8 @@ for (const viewport of [
         const slPlusRate = goal.getByLabel("SL+ (% trade non-TP)", { exact: true });
         const slPlusR = goal.getByLabel("Laba terkunci SL+ (R)", { exact: true });
         const exportCsv = goal.getByRole("button", { name: "Ekspor semua trade ke CSV" });
+        await beRate.fill("33,333333333333334");
+        await expect(beRate).toHaveAccessibleDescription(/maksimal 4 angka desimal/);
         await beRate.fill("100");
         await goal.getByRole("button", { name: "Per Trade", exact: true }).click();
         const filters = goal.getByRole("group", { name: "Filter hasil trade" });

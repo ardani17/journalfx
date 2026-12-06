@@ -56,6 +56,14 @@ function initialExits(input: GoalInput) {
   };
 }
 
+function parseExitRate(value: string, saved?: number) {
+  // Existing plans keep their original precision; constrain only newly entered rates.
+  if (saved !== undefined && value === formatTarget(saved)) return saved;
+  const normalized = normalizeNumericInput(value);
+  return normalized !== undefined && (normalized.split(".")[1]?.replace(/0+$/, "").length ?? 0) <= 4
+    ? parseSimulationNumber(normalized) ?? null : null;
+}
+
 function formatAmount(value: number, factor: number) {
   return formatTarget(D(value).times(factor));
 }
@@ -99,8 +107,8 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
   const slPlusR = exits.slPlusR ?? formatTarget(tp <= 0.5 ? tp / 2 : 0.5);
   const parsed = goalSchema.safeParse({
     ...numericValues, ...options,
-    ...(exits.breakEven ? { breakEvenRate: parseSimulationNumber(exits.breakEvenRate) ?? null } : {}),
-    ...(exits.slPlus ? { slPlus: { rate: parseSimulationNumber(exits.slPlusRate), r: parseSimulationNumber(slPlusR) } } : {}),
+    ...(exits.breakEven ? { breakEvenRate: parseExitRate(exits.breakEvenRate, initial.breakEvenRate) } : {}),
+    ...(exits.slPlus ? { slPlus: { rate: parseExitRate(exits.slPlusRate, initial.slPlus?.rate), r: parseSimulationNumber(slPlusR) } } : {}),
     withdrawalRate: options.withdrawalSchedule !== "NONE" && options.withdrawalType === "PERCENT" ? numericValues.withdrawalRate : initial.withdrawalRate,
     withdrawalAmount: options.withdrawalSchedule !== "NONE" && options.withdrawalType === "FIXED" ? numericValues.withdrawalAmount : initial.withdrawalAmount,
     withdrawalFloor: options.withdrawalSchedule !== "NONE" ? numericValues.withdrawalFloor : initial.withdrawalFloor,
@@ -177,6 +185,16 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
     if (!canApply || !input) return;
     setApplying(true);
     setApplyError(undefined);
+    let leaving = false;
+    const navigationWatch = new AbortController();
+    const { signal } = navigationWatch;
+    window.addEventListener("popstate", () => { leaving = true; }, { signal });
+    document.addEventListener("click", (event) => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
+      if (link && (!link.target || link.target === "_self") && link.origin === window.location.origin
+        && !link.hasAttribute("download") && (link.pathname !== window.location.pathname || link.search !== window.location.search)) leaving = true;
+    }, { signal, capture: true });
     try {
       const response = await fetch("/api/roadmap", {
         method: "PATCH",
@@ -185,13 +203,14 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
       });
       const body = await response.json();
       if (response.ok && body.ok) {
-        if (panel.current) startNavigation(() => router.push("/roadmap"));
+        if (!leaving && panel.current) startNavigation(() => router.push("/roadmap"));
         return;
       }
       setApplyError(body.error ?? "Gagal menerapkan simulasi ke Roadmap");
     } catch {
       setApplyError("Tidak dapat menghubungi server");
     } finally {
+      navigationWatch.abort();
       setApplying(false);
     }
   }
@@ -336,7 +355,7 @@ export function GoalPanel({ initial, initialSeed, userId, quote, title }: {
                 <p className="text-[11px] text-slate-400">BE keluar di harga masuk; SL+ mengunci laba. Peluang opsi dihitung dari trade yang tidak mencapai TP (maksimal 4 angka desimal). Biaya tetap dipotong, jadi hasil bersih bisa negatif.</p>
                 <div className="grid grid-cols-2 gap-2.5">
                   {exits.breakEven ? exitField("breakEvenRate") : null}
-                  {exits.slPlus ? <>{exitField("slPlusRate")}{exitField("slPlusR", "1R = risiko per trade. Nilai otomatis mengikuti target TP sampai kamu mengubahnya.")}</> : null}
+                  {exits.slPlus ? <>{exitField("slPlusRate")}{exitField("slPlusR", exits.slPlusR === undefined ? "1R = risiko per trade. Nilai otomatis mengikuti target TP sampai kamu mengubahnya." : "1R = risiko per trade.")}</> : null}
                 </div>
                 {exitRateError ? <p id="goal-exit-rates-error" className="text-xs text-rose-300" role="alert">{exitRateError}</p> : null}
                 {chances ? <p className="text-[11px] text-slate-300">

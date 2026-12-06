@@ -34,9 +34,7 @@ function remainingExitRate(be = 0, plus = 0) {
   return D(100).minus(Math.max(be, plus)).minus(Math.min(be, plus));
 }
 
-const exitRate = z.number().min(0).max(100).refine((rate) => D(rate).decimalPlaces() <= 4, {
-  message: "Gunakan maksimal empat angka di belakang koma.",
-});
+const exitRate = z.number().min(0).max(100);
 const goalInputSchema = z.object({
   ...rules,
   market: z.enum(["FOREX", "CRYPTO"]),
