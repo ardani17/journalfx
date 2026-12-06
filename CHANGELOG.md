@@ -8,6 +8,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/) / releases are tagged `v
 
 ## [Unreleased]
 
+### Added
+
+- Enable Break Even and SL+ independently in Compounding Simulation. Both are off by default and draw from the share of trades that do not reach Take Profit. Break Even closes at the entry price and SL+ locks in a configurable gain; trading costs still apply.
+- Show all four exit outcomes in trade history, monthly summaries, and CSV exports. Roadmap scenarios save the exit settings and simulation seed.
+
+### Fixed
+
+- Prevent exporting stale results while a simulation is recalculating or its inputs are invalid. Distinguish nominal fees from fees actually paid in CSV exports.
+
 ## [1.4.13] — 2026-12-05
 
 ### Added
