@@ -199,6 +199,33 @@ export async function parseMt5Report(bytes: Buffer) {
   throw new ApiError(400, "Bagian Positions atau Deals pada laporan Trade History MT5 tidak ditemukan");
 }
 
+export type CashflowDecision = { dealId: string; ledgerId: string | null };
+
+function readCashflowDecisions(form: FormData): CashflowDecision[] | undefined {
+  if (!form.has("cashflowDecisions")) return undefined;
+  const invalid = () => new ApiError(400, "Pilihan rekonsiliasi arus kas tidak valid.");
+  const [raw, ...extra] = form.getAll("cashflowDecisions");
+  if (typeof raw !== "string" || extra.length) throw invalid();
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw invalid();
+  }
+  if (!Array.isArray(parsed) || !parsed.length) throw invalid();
+  const decisions: CashflowDecision[] = [];
+  const seen = new Set<string>();
+  for (const row of parsed) {
+    if (!row || typeof row.dealId !== "string" || brokerTicket(row.dealId) !== row.dealId || seen.has(row.dealId) ||
+        (row.ledgerId !== null && (typeof row.ledgerId !== "string" || !/^[a-z0-9]{1,64}$/i.test(row.ledgerId)))) {
+      throw invalid();
+    }
+    seen.add(row.dealId);
+    decisions.push({ dealId: row.dealId, ledgerId: row.ledgerId });
+  }
+  return decisions;
+}
+
 export async function readMt5Upload(req: Request) {
   const form = await parseUploadForm(req);
   const file = form.get("file");
@@ -208,5 +235,6 @@ export async function readMt5Upload(req: Request) {
     throw new ApiError(400, "Pilih file laporan MT5 berformat XLSX");
   }
   if (file.size > MAX_UPLOAD_BYTES) throw new ApiError(400, "File maksimal 5 MB");
-  return { accountId: accountId.trim(), bytes: Buffer.from(await file.arrayBuffer()) };
+  const decisions = readCashflowDecisions(form);
+  return { accountId: accountId.trim(), bytes: Buffer.from(await file.arrayBuffer()), ...(decisions ? { decisions } : {}) };
 }

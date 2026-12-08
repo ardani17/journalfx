@@ -6,6 +6,7 @@ import { audit } from "@/server/audit";
 import { D, Decimal, fmtUSD0, tradingAmountToUsd } from "@/lib/money";
 import { startOfUTCDay, zonedPeriod } from "@/lib/dates";
 import type { CreateTransactionInput } from "@/lib/validation/ledger";
+import { lockTradeWrites } from "./trades";
 
 /**
  * Ledger — single source of truth for account money.
@@ -58,8 +59,10 @@ export function canReverseLedgerEntry(entry: {
   sourceTradeId: string | null;
   withdrawalId: string | null;
   mt5DealId: string | null;
+  withdrawal: { receivedAmount: Decimal | null } | null;
 }) {
-  return entry.type !== "REVERSAL" && !entry.sourceTradeId && (!entry.withdrawalId || Boolean(entry.mt5DealId));
+  return entry.type !== "REVERSAL" && !entry.sourceTradeId &&
+    (!entry.withdrawalId || Boolean(entry.mt5DealId && entry.withdrawal?.receivedAmount === null));
 }
 
 export async function listTransactions(userId: string, filter: TransactionFilter) {
@@ -84,12 +87,13 @@ export async function listTransactions(userId: string, filter: TransactionFilter
       skip: filter.offset ?? 0,
       include: {
         account: { select: { id: true, name: true } },
+        withdrawal: { select: { receivedAmount: true } },
         reversals: { select: { id: true }, take: 1 },
       },
     }),
     prisma.accountTransaction.count({ where }),
   ]);
-  return { items, total };
+  return { items: items.map(({ withdrawal, ...entry }) => ({ ...entry, canReverse: canReverseLedgerEntry({ ...entry, withdrawal }) && !entry.reversals.length })), total };
 }
 
 export async function createManualTransaction(
@@ -97,22 +101,21 @@ export async function createManualTransaction(
   input: CreateTransactionInput,
   req?: Request,
 ) {
-  const account = await prisma.tradingAccount.findFirst({
-    where: { id: input.accountId, userId },
-  });
-  if (!account) throw new ApiError(404, "Akun tidak ditemukan");
-
-  const amount = D(input.amount);
-  const row = await prisma.accountTransaction.create({
-    data: {
-      userId,
-      accountId: account.id,
-      type: input.type,
-      amount: signedAmount(input.type, amount),
-      currency: account.currency,
-      occurredAt: input.occurredAt ? new Date(input.occurredAt) : new Date(),
-      note: input.note || null,
-    },
+  const row = await prisma.$transaction(async (tx) => {
+    await lockTradeWrites(tx, userId);
+    const account = await tx.tradingAccount.findFirst({ where: { id: input.accountId, userId } });
+    if (!account) throw new ApiError(404, "Akun tidak ditemukan");
+    return tx.accountTransaction.create({
+      data: {
+        userId,
+        accountId: account.id,
+        type: input.type,
+        amount: signedAmount(input.type, D(input.amount)),
+        currency: account.currency,
+        occurredAt: input.occurredAt ? new Date(input.occurredAt) : new Date(),
+        note: input.note || null,
+      },
+    });
   });
   await audit({ userId, action: "create", entity: "AccountTransaction", entityId: row.id, after: { ...input }, req });
   return row;
@@ -122,7 +125,9 @@ export async function createManualTransaction(
 export async function reverseTransaction(userId: string, id: string, reason: string, req?: Request) {
   const { original, reversal } = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${userId}))`;
-    const original = await tx.accountTransaction.findFirst({ where: { id, userId } });
+    const original = await tx.accountTransaction.findFirst({
+      where: { id, userId }, include: { withdrawal: { select: { receivedAmount: true } } },
+    });
     if (!original) throw new ApiError(404, "Transaksi tidak ditemukan");
     if (!canReverseLedgerEntry(original)) {
       throw new ApiError(400, "Entri ini tidak dapat dibatalkan langsung melalui ledger");

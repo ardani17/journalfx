@@ -7,12 +7,36 @@ import {
   initialRiskUsd,
   plannedRR,
   rollupExecutions,
+  usdContractSize,
   type ExecutionLike,
 } from "@/lib/finance/trades";
 import { D } from "@/lib/money";
+import { addExecutionSchema } from "@/lib/validation/trades";
 
 // XAUUSD: contractSize 100 (1 lot = 100 oz)
 const XAU = { contractSize: 100 };
+
+describe("USD pricing eligibility", () => {
+  it("requires an explicit USD quote and a positive contract size", () => {
+    expect(usdContractSize({ quoteCurrency: "USD", contractSize: D(100) })?.toString()).toBe("100");
+    for (const contractSize of [null, D(0), D(-100)]) {
+      expect(usdContractSize({ quoteCurrency: "USD", contractSize })).toBeNull();
+    }
+    for (const quoteCurrency of ["JPY", "CAD"]) {
+      expect(usdContractSize({ quoteCurrency, contractSize: D(100_000) })).toBeNull();
+    }
+  });
+
+  it("accepts signed and zero broker P&L but rejects blank or out-of-precision input", () => {
+    const close = { kind: "PARTIAL_CLOSE", quantity: 0.1, price: 154.29 };
+    for (const pnl of ["0", "-12.34", "+7.50"]) {
+      expect(addExecutionSchema.parse({ ...close, reportedNetPnl: pnl }).reportedNetPnl).toBe(pnl);
+    }
+    for (const pnl of ["", "  ", "1.001", "12345678901234567"]) {
+      expect(addExecutionSchema.safeParse({ ...close, reportedNetPnl: pnl }).success).toBe(false);
+    }
+  });
+});
 
 describe("avgEntryPrice", () => {
   it("weights fills by quantity", () => {
@@ -47,6 +71,13 @@ describe("closePnl", () => {
     expect(pnl.toFixed(2)).toBe("60.00");
   });
 
+  it("converts only the XAUUSD gross move into USC before deducting account costs", () => {
+    const pnl = closePnl("LONG", D(2000), { kind: "CLOSE", quantity: 0.1, price: 2001, commission: 100 }, {
+      ...XAU, accountCurrency: "USC",
+    });
+    expect(pnl.toString()).toBe("900");
+  });
+
   it("subtracts commission, swap, fees", () => {
     const pnl = closePnl(
       "LONG",
@@ -60,6 +91,20 @@ describe("closePnl", () => {
 });
 
 describe("rollupExecutions — partial closes (PRD acceptance)", () => {
+  it("uses saved broker net P&L, including zero, without deducting costs again", () => {
+    const close: ExecutionLike = { kind: "PARTIAL_CLOSE", quantity: 0.1, price: 154.29, realizedPnl: -125, commission: 50 };
+    const executions: ExecutionLike[] = [
+      { kind: "ENTRY", quantity: 0.2, price: 154.30, commission: 15 },
+      close,
+      { ...close, kind: "CLOSE", realizedPnl: 0 },
+    ];
+    const result = rollupExecutions("LONG", executions, null);
+    expect(result.realizedPnl.toString()).toBe("-125");
+    expect(result.totalCosts.toString()).toBe("115");
+    expect(result.isFullyClosed).toBe(true);
+    expect(() => rollupExecutions("LONG", [{ ...close, realizedPnl: null }], null)).toThrow(/P&L/);
+  });
+
   it("recognizes only the closed portion, leaves the rest open", () => {
     const ex: ExecutionLike[] = [
       { kind: "ENTRY", quantity: 0.2, price: 2020 },

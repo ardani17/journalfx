@@ -76,6 +76,21 @@ describe("MT5 history workbook", () => {
     expect(fees.map((row) => row.amount.toString())).toEqual(["-1.25"]);
   });
 
+  it("validates explicit cashflow decisions before import", async () => {
+    const request = (choices: string) => {
+      const form = new FormData();
+      form.set("accountId", "test-account");
+      form.set("file", new File([new Uint8Array(report)], "history.xlsx"));
+      form.set("cashflowDecisions", choices);
+      return new Request("http://localhost/api/trades/import", { method: "POST", body: form });
+    };
+    const choices = [{ dealId: "920001", ledgerId: "clocalcandidate" }, { dealId: "920003", ledgerId: null }];
+    await expect(readMt5Upload(request(JSON.stringify(choices)))).resolves.toMatchObject({ decisions: choices });
+    for (const invalid of ["bad JSON", "[]", '[{"dealId":"1"}]', JSON.stringify([choices[0], choices[0]])]) {
+      await expect(readMt5Upload(request(invalid))).rejects.toMatchObject({ status: 400 });
+    }
+  });
+
   it("requires an XLSX upload and enforces the file size limit", async () => {
     function request(file: File) {
       const form = new FormData();

@@ -43,7 +43,7 @@ export const addExecutionSchema = z.object({
   fees: z.coerce.number().min(0).default(0),
   executedAt: isoDate.optional(),
   externalId: z.string().trim().max(120).optional(),
-  reportedNetPnl: z.string().trim().regex(/^-?\d{1,16}(?:\.\d{1,2})?$/, "Masukkan P&L bersih dalam USD dengan maksimal dua desimal").optional(),
+  reportedNetPnl: z.string().trim().regex(/^[+-]?\d{1,16}(?:\.\d{1,2})?$/, "Masukkan P&L bersih dalam mata uang akun dengan maksimal dua desimal").optional(),
 });
 
 export const cancelTradeSchema = z.object({

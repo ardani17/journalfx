@@ -47,6 +47,40 @@ test("imports MT5 from Journal and Settings with localized feedback", async ({ p
     const ledger = await prisma.accountTransaction.findMany({ where: { userId: user.id } });
     const count = (type: string) => ledger.filter((entry) => entry.type === type).length;
     expect([count("REALIZED_PNL"), count("DEPOSIT"), count("WITHDRAWAL"), count("FEE")]).toEqual([3, 1, 1, 1]);
+
+    const cent = await prisma.tradingAccount.create({ data: { userId: user.id, projectId: project.id, name: "Akun Sen", currency: "USC" } });
+    const deposit = await prisma.accountTransaction.create({ data: {
+      userId: user.id, accountId: cent.id, type: "DEPOSIT", amount: 2000, currency: "USC", occurredAt: new Date(), note: "Setoran manual",
+    } });
+    const debit = await prisma.accountTransaction.create({ data: {
+      userId: user.id, accountId: cent.id, type: "WITHDRAWAL", amount: -1000, currency: "USC", occurredAt: new Date(), note: "Penarikan manual",
+    } });
+    await page.goto("/journal");
+    await page.getByRole("button", { name: "Impor", exact: true }).click();
+    await dialog.getByLabel("Akun Tujuan").selectOption(cent.id);
+    await file.setInputFiles("tests/fixtures/mt5-usc-cashflows.xlsx");
+    expect(await (await submit(importButton, "/api/trades/import")).json()).toMatchObject({
+      data: { depositsImported: 0, withdrawalsImported: 0, pendingCashflows: [{ dealId: "920001" }, { dealId: "920003" }] },
+    });
+    await expect(dialog.getByRole("status")).toContainText("2 menunggu konfirmasi");
+    const deal = dialog.getByRole("combobox", { name: /Deal 920001/ });
+    await expect(deal).toHaveValue("");
+    await deal.selectOption(deposit.id);
+    expect(await (await submit(dialog.getByRole("button", { name: "Konfirmasi pilihan" }), "/api/trades/import")).json())
+      .toMatchObject({ data: { cashflowsLinked: 1, pendingCashflows: [] } });
+    await expect(dialog.getByRole("status")).toContainText("1 arus kas ditautkan, 1 menunggu konfirmasi");
+
+    await page.goto("/settings");
+    await page.locator("#m5-account").selectOption(cent.id);
+    await report.setInputFiles("tests/fixtures/mt5-usc-cashflows.xlsx");
+    expect(await (await submit(sync, "/api/integrations/mt5/sync")).json()).toMatchObject({
+      data: { cashflowDuplicates: 1, pendingCashflows: [{ dealId: "920003" }] },
+    });
+    await page.getByRole("combobox", { name: /Deal 920003/ }).selectOption(debit.id);
+    expect(await (await submit(page.getByRole("button", { name: "Konfirmasi pilihan" }), "/api/integrations/mt5/sync")).json())
+      .toMatchObject({ data: { cashflowsLinked: 1, pendingCashflows: [] } });
+    expect(await prisma.accountTransaction.findUnique({ where: { id: debit.id } })).toMatchObject({ mt5DealId: "920003" });
+    expect(await prisma.accountTransaction.count({ where: { accountId: cent.id } })).toBe(2);
   } finally {
     await prisma.user.delete({ where: { id: user.id } });
   }

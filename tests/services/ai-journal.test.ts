@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST } from "@/app/api/analytics/journal-insights/route";
 import { ApiError } from "@/lib/api";
+import { presentAiJournalReport } from "@/lib/ai-journal-report";
 import { aiJournalConfig, reserveAiJournalRequest } from "@/server/services/ai-journal";
 import { requireUser } from "@/server/auth";
 
@@ -109,7 +110,8 @@ describe("AI journal report endpoint", () => {
       trade("5000", { userId: "someone-else" }),
     ];
     db.findTrades.mockImplementation(async ({ where }) => allTrades.filter((row) =>
-      row.userId === where.userId && row.status === where.status && row.realizedPnl !== where.realizedPnl.not));
+      row.userId === where.userId && row.status === where.status && row.realizedPnl !== where.realizedPnl.not)
+      .sort((a, b) => a.entryAt.getTime() - b.entryAt.getTime()));
     const { provider, sent, payload } = captureProvider();
     provider.mockImplementation(async () => providerResponse({
       strengths: [{ text: "Setup ini perlu ditinjau sebagai kandidat kekuatan.", evidenceIds: ["strategy-1"] }],
@@ -122,13 +124,17 @@ describe("AI journal report endpoint", () => {
       realizedRiskReward: 5, avgR: 0.5, winRate: 33.33, closedTradeDrawdownUsd: "5" });
     expect(report.coverage).toMatchObject({ withJournal: 1, withJournalDiscipline: 1, withRecordedStop: 1, withRecordedTarget: 0,
       withActualR: 2, withExitReason: 1 });
+    const presented = presentAiJournalReport(report);
+    expect(presented.tiles).toContainEqual(["P&L neto trade tertutup (USD)", "$20,00"]);
+    expect(presented.scopeLabel).toMatch(/Rentang tanggal pembukaan: 1[–\s]+2 Jan 2026/);
+    expect(presented.notes).toContain("Fee ledger terpisah tidak dialokasikan ke trade atau strategi. Biaya yang sudah tercermin dalam P&L trade tidak dipotong lagi.");
     expect(report.strengths[0].evidence[0]).toContain("Private strategy name · 1 trade · P/L $25,00");
     expect(payload().breakdowns.day.map(({ id }: { id: string }) => id)).toContain("day-2026-01-02");
     expect(payload().evidence).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: "emotion-anxious", label: "Emosi tercatat: Cemas", trades: 1 }),
       expect.objectContaining({ id: "mistake-sl-digeser", label: "Kesalahan tercatat: SL digeser", trades: 1 }),
       expect.objectContaining({ id: "missing-stop", examples: expect.arrayContaining([
-        expect.objectContaining({ account: "account-2", accountCurrency: "USC", pnlUsd: "-5" }),
+        expect.objectContaining({ account: "account-1", accountCurrency: "USC", pnlUsd: "-5" }),
       ]) }),
     ]));
     for (const excluded of ["private emotion", "private-user-id", "Private Name", "private@example.test", "Private note", "private mistake tag",

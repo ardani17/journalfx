@@ -1,4 +1,4 @@
-import { Prisma, type Trade } from "@/generated/prisma/client";
+import { Prisma, type Instrument, type Trade } from "@/generated/prisma/client";
 import { prisma } from "@/server/db";
 import { ApiError } from "@/lib/api";
 import { audit } from "@/server/audit";
@@ -9,8 +9,10 @@ import {
   closePnl,
   deriveStatus,
   initialRiskUsd,
+  isCloseExecution,
   plannedRR,
   rollupExecutions,
+  usdContractSize,
 } from "@/lib/finance/trades";
 import type { CreateTradeInput, AddExecutionInput } from "@/lib/validation/trades";
 import { isTradeJournalComplete, journalCompletionSelect } from "@/lib/trade-journal-completion";
@@ -120,14 +122,15 @@ type EntryInput = Omit<CreateTradeInput, "lot" | "entryPrice" | "entryAt" | "ini
 export async function createTradeEntry(
   tx: Prisma.TransactionClient,
   userId: string,
-  instrument: { id: string; contractSize: Decimal | null },
+  instrument: Pick<Instrument, "id" | "quoteCurrency" | "contractSize">,
   input: EntryInput,
 ) {
   const lot = D(input.lot);
   const entry = D(input.entryPrice);
   const sl = input.initialStopLoss != null ? D(input.initialStopLoss) : null;
   const tp = input.initialTakeProfit != null ? D(input.initialTakeProfit) : null;
-  const spec = instrument.contractSize === null ? null : { contractSize: instrument.contractSize };
+  const usdSize = usdContractSize(instrument);
+  const spec = instrument.contractSize?.gt(0) ? { contractSize: instrument.contractSize } : null;
   const commission = D(input.commission);
   const swap = D(input.swap);
   const fees = D(input.fees);
@@ -146,7 +149,7 @@ export async function createTradeEntry(
       entryPrice: entry,
       initialStopLoss: sl,
       initialTakeProfit: tp,
-      initialRisk: spec ? initialRiskUsd(input.direction, entry, sl, spec, lot) : null,
+      initialRisk: usdSize ? initialRiskUsd(input.direction, entry, sl, { contractSize: usdSize }, lot) : null,
       plannedRR: spec ? plannedRR(input.direction, entry, sl, tp, spec, lot) : null,
       session: input.session || null,
       timeframe: input.timeframe || null,
@@ -180,6 +183,13 @@ export async function getTrade(userId: string, id: string) {
   });
   if (!trade) throw new ApiError(404, "Transaksi tidak ditemukan");
   return trade;
+}
+
+export async function hasLegacyPnlToReview(userId: string, tradeId: string) {
+  return Boolean(await prisma.auditLog.findFirst({
+    where: { userId, entity: "Trade", entityId: tradeId, action: "flag-legacy-quote-pnl" },
+    select: { id: true },
+  }));
 }
 
 export interface ListTradesFilter {
@@ -322,17 +332,21 @@ export async function recordTradeExecution(
   }
 
   const currency = trade.account.currency;
-  const spec = trade.instrument.contractSize === null ? null : { contractSize: trade.instrument.contractSize, accountCurrency: currency };
-  const isClose = input.kind === "CLOSE" || input.kind === "PARTIAL_CLOSE";
-  const qty = D(input.quantity);
-  const price = D(input.price);
-  const rollupBefore = rollupExecutions(trade.direction, trade.executions, spec);
+  const contractSize = usdContractSize(trade.instrument);
+  const isClose = isCloseExecution(input);
+  // Posted P&L is authoritative; never derive past closes from their prices during a write.
+  if (trade.executions.some((e) => isCloseExecution(e) && e.realizedPnl === null)) {
+    throw new ApiError(400, "P&L penutupan sebelumnya belum tersimpan. Cocokkan dengan laporan broker sebelum mengubah posisi ini.");
+  }
+  const rollupBefore = rollupExecutions(trade.direction, trade.executions, null);
   const enteredBefore = rollupBefore.openQty.add(rollupBefore.closedQty);
 
-  if (input.reportedNetPnl !== undefined && (spec || !isClose)) {
-    throw new ApiError(400, "P&L manual hanya untuk penutupan instrumen tanpa spesifikasi kontrak");
+  if (input.reportedNetPnl !== undefined && (contractSize || !isClose)) {
+    throw new ApiError(400, "P&L manual hanya untuk penutupan yang tidak dapat dihitung otomatis");
   }
 
+  const qty = D(input.quantity);
+  const price = D(input.price);
   let closeNet: Decimal | null = null;
   if (isClose) {
     if (qty.gt(rollupBefore.openQty)) {
@@ -342,13 +356,13 @@ export async function recordTradeExecution(
       closeNet = brokerNetPnl;
     } else if (input.reportedNetPnl !== undefined) {
       closeNet = D(input.reportedNetPnl);
-    } else if (spec) {
-      const entries = trade.executions.filter((e) => e.kind === "ENTRY" || e.kind === "PARTIAL_ENTRY");
+    } else if (contractSize) {
+      const entries = trade.executions.filter((e) => !isCloseExecution(e));
       const entryCosts = entries.reduce((s, e) => s.add(D(e.commission)).add(D(e.swap)).add(D(e.fees)), new Decimal(0));
       const entryCostShare = enteredBefore.isZero() ? new Decimal(0) : entryCosts.times(qty.div(enteredBefore));
-      closeNet = closePnl(trade.direction, avgEntryPrice(entries), { ...input, quantity: qty, price }, spec).minus(entryCostShare);
+      closeNet = closePnl(trade.direction, avgEntryPrice(entries), { ...input, quantity: qty, price }, { contractSize, accountCurrency: currency }).minus(entryCostShare);
     } else {
-      throw new ApiError(400, "Masukkan P&L bersih dari broker untuk menutup posisi ini");
+      throw new ApiError(400, `Masukkan P&L bersih dari broker (${currency}) untuk menutup posisi ini`);
     }
   } else if (enteredBefore.add(qty).gt(D(trade.lot))) {
     throw new ApiError(400, `Jumlah pembukaan (${enteredBefore.add(qty)}) melebihi lot transaksi (${trade.lot})`);
@@ -387,17 +401,17 @@ export async function recordTradeExecution(
   }
 
   const executions = [...trade.executions, execution].sort((a, b) => a.executedAt.getTime() - b.executedAt.getTime());
-  const rollup = rollupExecutions(trade.direction, executions, spec);
+  const rollup = rollupExecutions(trade.direction, executions, null);
   const entered = rollup.openQty.add(rollup.closedQty);
   const status = deriveStatus(false, entered, rollup.closedQty);
-  const lastClose = executions.findLast((e) => e.kind === "CLOSE" || e.kind === "PARTIAL_CLOSE");
+  const lastClose = executions.findLast(isCloseExecution);
 
   const updated = await tx.trade.update({
     where: { id: tradeId },
     data: {
       status,
       realizedPnl: rollup.closedQty.isZero() ? null : rollup.realizedPnl,
-      actualR: rollup.closedQty.isZero() || !trade.initialRisk
+      actualR: !contractSize || rollup.closedQty.isZero() || !trade.initialRisk
         ? null
         : actualR(tradingAmountToUsd(rollup.realizedPnl, currency), D(trade.initialRisk)),
       exitPrice: lastClose ? D(lastClose.price) : null,

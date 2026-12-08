@@ -1,5 +1,6 @@
 import { prisma } from "@/server/db";
 import { importStatement } from "./imports";
+import type { CashflowDecision } from "@/server/mt5-report";
 
 /**
  * MT5 read-only sync (v1.1.0).
@@ -37,18 +38,20 @@ export async function mt5Sync(
   accountId: string,
   bytes: Buffer,
   req?: Request,
+  decisions?: CashflowDecision[],
 ) {
-  const report = await importStatement(userId, accountId, bytes, req);
+  const report = await importStatement(userId, accountId, bytes, req, decisions);
   const newEntries = report.imported + report.reconciled + report.depositsImported + report.withdrawalsImported + report.feesImported;
-  const summary = `${report.imported} posisi baru, ${report.reconciled} posisi terbuka ditutup, ${report.duplicates} duplikat posisi. ${report.depositsImported} setoran, ${report.withdrawalsImported} penarikan, ${report.cashflowDuplicates} duplikat arus kas. ${report.feesImported} biaya baru, ${report.feeDuplicates} duplikat biaya. ${report.skipped} baris bermasalah.`;
-  if (newEntries + report.duplicates + report.cashflowDuplicates + report.feeDuplicates === 0) return { ...report, summary };
+  const summary = `${report.imported} posisi baru, ${report.reconciled} posisi terbuka ditutup, ${report.duplicates} duplikat posisi. ${report.depositsImported} setoran, ${report.withdrawalsImported} penarikan, ${report.cashflowDuplicates} duplikat arus kas. ${report.cashflowsLinked} arus kas ditautkan, ${report.pendingCashflows.length} perlu konfirmasi pada permintaan ini. ${report.feesImported} biaya baru, ${report.feeDuplicates} duplikat biaya. ${report.skipped} baris bermasalah.`;
+  if (newEntries + report.duplicates + report.cashflowDuplicates + report.feeDuplicates + report.cashflowsLinked === 0) return { ...report, summary };
+  const { pendingCashflows, ...counts } = report;
   await prisma.auditLog.create({
     data: {
       userId,
-      action: "mt5-sync",
+      action: decisions ? "mt5-confirm-cashflows" : "mt5-sync",
       entity: "TradingAccount",
       entityId: accountId,
-      after: { summary, ...report },
+      after: { summary, ...counts, pendingCashflows: pendingCashflows.length },
     },
   });
   if (newEntries > 0) {

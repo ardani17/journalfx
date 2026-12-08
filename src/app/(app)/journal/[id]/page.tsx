@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { requireUser } from "@/server/auth";
-import { getTrade } from "@/server/services/trades";
+import { getTrade, hasLegacyPnlToReview } from "@/server/services/trades";
+import { isCloseExecution, usdContractSize } from "@/lib/finance/trades";
 import { displayAttachmentName } from "@/server/services/attachments";
 import { ApiError } from "@/lib/api";
 import { PageHeader, PageShell } from "@/components/ui/page-header";
@@ -24,6 +25,8 @@ export default async function TradeDetailPage({ params }: { params: Promise<{ id
   }
 
   const t = trade;
+  const requiresReportedPnl = usdContractSize(t.instrument) === null;
+  const legacyPnlToReview = requiresReportedPnl && t.realizedPnl !== null && await hasLegacyPnlToReview(user.id, t.id);
   return (
     <PageShell>
       <PageHeader
@@ -36,7 +39,7 @@ export default async function TradeDetailPage({ params }: { params: Promise<{ id
           </div>
         }
       />
-      <TradeDetail trade={serializeTrade(t, user.timezone)} />
+      <TradeDetail trade={serializeTrade(t, user.timezone, requiresReportedPnl, legacyPnlToReview)} />
     </PageShell>
   );
 }
@@ -57,7 +60,7 @@ function decimalNumber(value: SavedTrade["realizedPnl"]) {
   return value === null ? null : Number(value);
 }
 
-function serializeTrade(t: SavedTrade, timezone: string): TradeDTO {
+function serializeTrade(t: SavedTrade, timezone: string, requiresReportedPnl: boolean, legacyPnlToReview: boolean): TradeDTO {
   return {
     timezone,
     id: t.id,
@@ -66,15 +69,17 @@ function serializeTrade(t: SavedTrade, timezone: string): TradeDTO {
     symbol: t.instrument.symbol,
     currency: t.account.currency,
     pricePrecision: t.instrument.pricePrecision,
-    requiresReportedPnl: t.instrument.contractSize === null,
+    requiresReportedPnl,
+    legacyPnlToReview,
+    missingClosePnl: t.executions.some((e) => isCloseExecution(e) && e.realizedPnl === null),
     lot: t.lot.toString(),
     entryPrice: t.entryPrice.toString(),
     exitPrice: t.exitPrice?.toString() ?? null,
     initialStopLoss: t.initialStopLoss?.toString() ?? null,
     initialTakeProfit: t.initialTakeProfit?.toString() ?? null,
-    initialRisk: decimalNumber(t.initialRisk),
+    initialRisk: requiresReportedPnl ? null : decimalNumber(t.initialRisk),
     plannedRR: decimalNumber(t.plannedRR),
-    actualR: decimalNumber(t.actualR),
+    actualR: requiresReportedPnl ? null : decimalNumber(t.actualR),
     realizedPnl: decimalNumber(t.realizedPnl),
     commission: Number(t.commission),
     swap: Number(t.swap),

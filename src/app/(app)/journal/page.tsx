@@ -22,6 +22,7 @@ import { JournalToolbar } from "./journal-toolbar";
 import { getJournalPageSize, journalDateRange, journalHref } from "./journal-query";
 import { D, fmtDecimal, fmtNum, fmtTradingDelta } from "@/lib/money";
 import { listTradesQuery } from "@/lib/validation/trades";
+import { calendarHref, localDateKey } from "@/lib/review-period";
 import { tradeDirectionLabel, tradeStatusLabel } from "@/lib/trading-labels";
 import { BarChart3, BookOpen, Percent, TrendingUp } from "lucide-react";
 
@@ -80,6 +81,11 @@ export default async function JournalPage({
       <PageHeader
         title="Jurnal Trading"
         subtitle="Catat, evaluasi, dan tingkatkan performa trading Anda"
+        actions={
+          <Link href={calendarHref(localDateKey(new Date(), user.timezone))} className="text-sm text-primary hover:underline">
+            P&amp;L terealisasi hari ini
+          </Link>
+        }
       />
 
       <JournalToolbar
@@ -124,7 +130,7 @@ export default async function JournalPage({
         <Table>
           <THead>
             <TR>
-              <TH aria-sort={filters.sort === "asc" ? "ascending" : "descending"}>Tanggal</TH>
+              <TH aria-sort={filters.sort === "asc" ? "ascending" : "descending"}>Tanggal Pembukaan</TH>
               <TH>Instrumen</TH>
               <TH>Arah</TH>
               <TH className="text-right">Lot</TH>
@@ -139,7 +145,7 @@ export default async function JournalPage({
           <TBody>
             {items.length === 0 ? (
               <EmptyRow colSpan={10}>
-                {hasDateRange ? "Tidak ada transaksi pada periode tersebut." : Object.values(filters).some(Boolean)
+                {hasDateRange ? "Tidak ada transaksi dengan Tanggal Pembukaan pada rentang tersebut." : Object.values(filters).some(Boolean)
                   ? "Tidak ada transaksi yang cocok dengan filter."
                   : "Belum ada transaksi. Pilih “Tambah Transaksi” untuk mencatat posisi pertama Anda."}
               </EmptyRow>
@@ -152,7 +158,7 @@ export default async function JournalPage({
                     <TD className="tnum whitespace-nowrap text-xs">
                       <Link
                         href={`/journal/${t.id}`}
-                        aria-label={`Lihat transaksi ${t.instrument.symbol}, ${entryDate}`}
+                        aria-label={`Lihat transaksi ${t.instrument.symbol}, Tanggal Pembukaan ${entryDate}`}
                         className="after:absolute after:inset-0 after:cursor-pointer hover:text-primary focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-primary"
                       >
                         {entryDate}

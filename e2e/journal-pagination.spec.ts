@@ -8,7 +8,7 @@ const prisma = createPrismaClient();
 async function createJournal() {
   return prisma.$transaction(async (tx) => {
     const user = await tx.user.create({
-      data: { googleSubject: `journal-pagination-${randomUUID()}`, email: "journal-pagination@example.test", name: "Pagination" },
+      data: { googleSubject: `journal-pagination-${randomUUID()}`, email: "journal-pagination@example.test", name: "Pagination", timezone: "Asia/Jakarta" },
     });
     const userId = user.id;
     const { id: projectId } = await tx.project.create({ data: { userId, name: "Jurnal", initialCapital: 100 } });
@@ -33,7 +33,7 @@ async function createJournal() {
           id: `${userId}-${String(index + 1).padStart(3, "0")}`,
           ...(index === 199 ? {
             entryAt: new Date("2026-11-04T10:00:00Z"),
-            exitAt: new Date("2026-11-04T10:00:00Z"),
+            exitAt: new Date("2026-11-05T10:00:00Z"),
           } : {}),
           strategyId: index < 50 ? fifty.id : index < 101 ? fiftyOne.id : null,
         })),
@@ -117,12 +117,13 @@ test("applies entry dates to filtered rows, pagination, and KPIs", async ({ page
   await page.context().addCookies([{ url: baseURL!, name: SESSION_COOKIE, value: journal.session, httpOnly: true }]);
   const filters = new URLSearchParams({ accountId: journal.account.id, result: "win", sort: "asc", page: "2" });
   await page.goto(`/journal?${filters}`);
-  const from = page.getByLabel("Tanggal mulai");
-  const to = page.getByLabel("Tanggal akhir");
+  const from = page.getByLabel("Tanggal Pembukaan dari");
+  const to = page.getByLabel("Tanggal Pembukaan sampai");
+  await expect(page.getByRole("columnheader", { name: "Tanggal Pembukaan" })).toBeVisible();
   await from.fill("2026-11-04");
   await to.fill("2026-11-03");
   await page.getByRole("button", { name: "Terapkan" }).click();
-  await expect(page.getByRole("form", { name: "Filter rentang tanggal" }).getByRole("alert"))
+  await expect(page.getByRole("form", { name: "Filter Tanggal Pembukaan" }).getByRole("alert"))
     .toContainText("Tanggal akhir harus sama atau setelah tanggal mulai.");
 
   await to.fill("2026-11-04");
@@ -139,6 +140,21 @@ test("applies entry dates to filtered rows, pagination, and KPIs", async ({ page
   await page.getByRole("button", { name: "Hapus rentang" }).click();
   await expectResults(page, "1–50 dari 201", 50);
   await expect(page.getByLabel("Filter hasil")).toHaveValue("win");
+
+  await page.goto(`/journal?accountId=${journal.account.id}&dateFrom=2026-11-05&dateTo=2026-11-05`);
+  await expectResults(page, "0 dari 0", 0);
+  await expect(page.getByText("Tidak ada transaksi dengan Tanggal Pembukaan pada rentang tersebut.")).toBeVisible();
+
+  const today = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: "Asia/Jakarta" }).format(new Date());
+  const pnl = page.getByRole("link", { name: "P&L terealisasi hari ini" });
+  await expect(pnl).toHaveAttribute("href", `/calendar?m=${today.slice(0, 7)}&date=${today}#day-${today}`);
+  await pnl.click();
+  await expect(page.getByRole("heading", { name: "Kalender Trading", exact: true })).toBeVisible();
+  await expect(page.locator(`#day-${today}`)).toBeVisible();
+
+  await page.goto("/reviews/daily?date=2026-11-05");
+  await page.getByText("Tampilkan Daftar Trade", { exact: true }).click();
+  await expect(page.getByRole("list", { name: "Trade selesai" }).getByRole("listitem")).toContainText("+$10,00");
 });
 
 test("updates history and unpaginated statistics when the outcome changes without dates", async ({ page, baseURL }) => {
@@ -208,8 +224,8 @@ for (const viewport of [
       accountId: journal.account.id, status: "CLOSED", strategyId: journal.fiftyOne.id, result: "win", pageSize: "50",
     };
     const params = new URLSearchParams({ ...filters, page: "2", sort: "invalid" });
-    const sort = page.getByLabel("Urutan tanggal");
-    const date = page.getByRole("columnheader", { name: "Tanggal" });
+    const sort = page.getByLabel("Urutan Tanggal Pembukaan");
+    const date = page.getByRole("columnheader", { name: "Tanggal Pembukaan" });
     const trades = page.getByRole("table").getByRole("link");
     const href = (id: string) => `/journal/${journal.userId}-${id}`;
     await page.goto(`/journal?${params}`);

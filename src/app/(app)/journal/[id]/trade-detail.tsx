@@ -38,6 +38,8 @@ export interface TradeDTO {
   currency: string;
   pricePrecision: number;
   requiresReportedPnl: boolean;
+  legacyPnlToReview: boolean;
+  missingClosePnl: boolean;
   lot: string;
   entryPrice: string;
   exitPrice: string | null;
@@ -111,6 +113,17 @@ export function TradeDetail({ trade }: { trade: TradeDTO }) {
     <>
       {error ? (
         <p className="rounded-lg border border-loss/30 bg-loss/10 px-3 py-2 text-xs text-loss" role="alert">{error}</p>
+      ) : null}
+
+      {trade.legacyPnlToReview ? (
+        <p className="rounded-lg border border-line px-3 py-2 text-xs text-muted">
+          Bandingkan P&L penutupan lama dengan laporan broker. Perhitungan lama mungkin memakai mata uang yang salah; nominal tersimpan tidak diubah.
+        </p>
+      ) : null}
+      {trade.missingClosePnl ? (
+        <p className="rounded-lg border border-line px-3 py-2 text-xs text-muted">
+          P&L penutupan sebelumnya belum tersimpan. Penutupan tambahan tidak dapat dicatat; periksa laporan broker.
+        </p>
       ) : null}
 
       <Tabs
@@ -290,7 +303,7 @@ function TradeSummary({ trade, openQty, loading, addClose, cancelTrade }: {
   addClose: TradeActions["addClose"];
   cancelTrade: TradeActions["cancelTrade"];
 }) {
-  const canClose = openQty.gt(0) && trade.status !== "CANCELLED";
+  const canClose = openQty.gt(0) && trade.status !== "CANCELLED" && !trade.missingClosePnl;
   const session = trade.session && (Object.hasOwn(tradingSessionLabel, trade.session) ? tradingSessionLabel[trade.session] : trade.session);
   return (
     <div className="grid gap-3 lg:grid-cols-2">
@@ -315,7 +328,7 @@ function TradeSummary({ trade, openQty, loading, addClose, cancelTrade }: {
         <Card className="lg:col-span-2">
           <CardHeader><CardTitle>Tutup Posisi (penuh / parsial)</CardTitle></CardHeader>
           <CardContent>
-            <form onSubmit={addClose} className="flex flex-wrap items-end gap-3">
+            <form key={trade.executions.length} onSubmit={addClose} className="flex flex-wrap items-end gap-3">
               <Field label={`Jumlah (maks ${fmtDecimal(openQty)})`} htmlFor="c-qty" className="w-32">
                 <Input id="c-qty" name="quantity" type="number" step="0.00000001" min="0.00000001" max={openQty.toString()} required defaultValue={openQty.toString()} />
               </Field>
@@ -323,8 +336,9 @@ function TradeSummary({ trade, openQty, loading, addClose, cancelTrade }: {
                 <Input id="c-price" name="price" type="number" step="0.000001" min="0.000001" required />
               </Field>
               {trade.requiresReportedPnl && (
-                <Field label={`P&L bersih broker (${trade.currency})`} htmlFor="c-net-pnl" hint="Termasuk komisi, swap, dan biaya">
-                  <Input id="c-net-pnl" name="reportedNetPnl" type="number" step="0.01" required />
+                <Field label={`P&L bersih broker (${trade.currency})`} htmlFor="c-net-pnl">
+                  <Input id="c-net-pnl" name="reportedNetPnl" type="number" step="0.01" aria-describedby="c-net-pnl-hint" required />
+                  <p id="c-net-pnl-hint" className="text-[11px] text-faint">Masukkan laba atau rugi setelah komisi, swap, dan biaya. Nol diterima.</p>
                 </Field>
               )}
               <Field label={`Komisi (${trade.currency})`} htmlFor="c-comm" className="w-28">

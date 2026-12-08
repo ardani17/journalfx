@@ -8,8 +8,7 @@ import { Plus, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/misc";
 import { Field, Input, Select } from "@/components/ui/field";
-import { Mt5ImportResult } from "@/components/journal/mt5-import-result";
-import type { ImportReport } from "@/server/services/imports";
+import { Mt5ImportResult, useMt5Import } from "@/components/journal/mt5-import-result";
 import { getJournalPageSize, journalDateRange, journalHref, JOURNAL_PAGE_SIZES, type JournalFilters, type JournalPageSize } from "./journal-query";
 
 interface Props {
@@ -35,12 +34,12 @@ function DateRangeForm({ active, pageSize, dateError }: Pick<Props, "active" | "
   }
 
   return (
-    <form onSubmit={apply} aria-label="Filter rentang tanggal">
+    <form onSubmit={apply} aria-label="Filter Tanggal Pembukaan">
       <div className="flex flex-wrap items-end gap-2">
-        <Field label="Tanggal mulai" htmlFor="journal-date-from">
+        <Field label="Tanggal Pembukaan dari" htmlFor="journal-date-from">
           <Input id="journal-date-from" name="dateFrom" type="date" defaultValue={active.dateFrom} />
         </Field>
-        <Field label="Tanggal akhir" htmlFor="journal-date-to">
+        <Field label="Tanggal Pembukaan sampai" htmlFor="journal-date-to">
           <Input id="journal-date-to" name="dateTo" type="date" defaultValue={active.dateTo} />
         </Field>
         <Button type="submit" size="sm" variant="secondary">Terapkan</Button>
@@ -61,43 +60,11 @@ function DateRangeForm({ active, pageSize, dateError }: Pick<Props, "active" | "
 export function JournalToolbar({ accounts, strategies, active, pageSize, dateError }: Props) {
   const router = useRouter();
   const [importOpen, setImportOpen] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [report, setReport] = useState<ImportReport | null>(null);
-  const [loading, setLoading] = useState(false);
+  const { error, report, loading, reset, submit } = useMt5Import("/api/trades/import", "Impor gagal.");
   const importAccounts = accounts.filter((account) => account.isActive);
 
   function setFilter(key: keyof JournalFilters, value: string) {
     router.push(journalHref({ ...active, [key]: value }, 1, pageSize));
-  }
-
-  async function doImport(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    setError(null);
-    setReport(null);
-    const fd = new FormData(e.currentTarget);
-    const file = fd.get("file");
-    if (!(file instanceof File) || file.size === 0) {
-      setError("Pilih berkas riwayat transaksi MT5 (.xlsx).");
-      return;
-    }
-    setLoading(true);
-    try {
-      const res = await fetch("/api/trades/import", {
-        method: "POST",
-        body: fd,
-      });
-      const body = await res.json();
-      if (!res.ok || !body.ok) {
-        setError(body.error ?? "Impor gagal");
-        return;
-      }
-      setReport(body.data);
-      router.refresh();
-    } catch {
-      setError("Tidak dapat menghubungi server");
-    } finally {
-      setLoading(false);
-    }
   }
 
   return (
@@ -149,7 +116,7 @@ export function JournalToolbar({ accounts, strategies, active, pageSize, dateErr
           ))}
         </Select>
         <Select
-          aria-label="Urutan tanggal"
+          aria-label="Urutan Tanggal Pembukaan"
           value={active.sort ?? "desc"}
           onChange={(e) => setFilter("sort", e.target.value)}
           className="h-8 w-auto text-xs"
@@ -180,13 +147,13 @@ export function JournalToolbar({ accounts, strategies, active, pageSize, dateErr
         </div>
       </div>
 
-      <Dialog open={importOpen} onClose={() => setImportOpen(false)} title="Impor Riwayat MT5">
-        <form onSubmit={doImport} className="space-y-3">
+      <Dialog open={importOpen} onClose={() => setImportOpen(false)} dismissible={!loading} title="Impor Riwayat MT5">
+        <form onSubmit={submit} className="space-y-3">
           <p className="text-xs leading-relaxed text-muted">
             Unggah laporan riwayat transaksi MT5 (.xlsx) untuk mencatat posisi, setoran, dan penarikan. Entri yang sudah diimpor ke akun tujuan akan dilewati.
           </p>
           <Field label="Akun Tujuan" htmlFor="imp-account">
-            <Select id="imp-account" name="accountId" required defaultValue={importAccounts[0]?.id ?? ""}>
+            <Select id="imp-account" name="accountId" required defaultValue={importAccounts[0]?.id ?? ""} onChange={reset} disabled={loading}>
               {importAccounts.length === 0 && <option value="">Belum ada akun trading aktif</option>}
               {importAccounts.map((a) => (
                 <option key={a.id} value={a.id}>{a.name} ({a.currency})</option>
@@ -194,13 +161,15 @@ export function JournalToolbar({ accounts, strategies, active, pageSize, dateErr
             </Select>
           </Field>
           <Field label="Berkas XLSX" htmlFor="imp-file" hint="Maks 5 MB">
-            <Input id="imp-file" name="file" type="file" accept=".xlsx" required />
+            <Input id="imp-file" name="file" type="file" accept=".xlsx" required onChange={reset} disabled={loading} />
           </Field>
           {error ? <p className="text-xs text-loss" role="alert">{error}</p> : null}
-          {report && <Mt5ImportResult report={report} />}
+          {report && <Mt5ImportResult report={report} loading={loading} />}
           <div className="flex justify-end gap-2 pt-1">
-            <Button type="button" variant="secondary" onClick={() => setImportOpen(false)}>Tutup</Button>
-            <Button type="submit" disabled={loading || importAccounts.length === 0}>{loading ? "Mengimpor…" : "Impor"}</Button>
+            <Button type="button" variant="secondary" onClick={() => setImportOpen(false)} disabled={loading}>Tutup</Button>
+            <Button type="submit" disabled={loading || importAccounts.length === 0}>
+              {loading ? "Mengimpor…" : report?.pendingCashflows.length ? "Konfirmasi pilihan" : "Impor"}
+            </Button>
           </div>
         </form>
       </Dialog>

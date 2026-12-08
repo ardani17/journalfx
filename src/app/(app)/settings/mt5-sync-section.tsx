@@ -1,15 +1,12 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useState } from "react";
 import { RefreshCw, Upload } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Field, Select } from "@/components/ui/field";
 import { fmtDateID } from "@/lib/dates";
-import { Mt5ImportResult } from "@/components/journal/mt5-import-result";
-import type { ImportReport } from "@/server/services/imports";
+import { Mt5ImportResult, useMt5Import } from "@/components/journal/mt5-import-result";
 
 export function Mt5SyncSection({
   accounts,
@@ -18,37 +15,7 @@ export function Mt5SyncSection({
   accounts: { id: string; name: string; currency: string }[];
   status: { lastSyncAt: string | null; lastSyncResult: string | null; stale: boolean; staleHours: number | null };
 }) {
-  const router = useRouter();
-  const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<ImportReport | null>(null);
-  const [loading, setLoading] = useState(false);
-
-  async function sync(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    setError(null);
-    setResult(null);
-    const fd = new FormData(e.currentTarget);
-    const file = fd.get("file");
-    if (!(file instanceof File) || file.size === 0) {
-      setError("Pilih berkas riwayat transaksi MT5 (.xlsx).");
-      return;
-    }
-    setLoading(true);
-    try {
-      const res = await fetch("/api/integrations/mt5/sync", { method: "POST", body: fd });
-      const json = await res.json();
-      if (!res.ok || !json.ok) {
-        setError(json.error ?? "Sinkronisasi gagal.");
-        return;
-      }
-      setResult(json.data);
-      router.refresh();
-    } catch {
-      setError("Tidak dapat menghubungi server");
-    } finally {
-      setLoading(false);
-    }
-  }
+  const { error, report, loading, reset, submit } = useMt5Import("/api/integrations/mt5/sync", "Sinkronisasi gagal.");
 
   return (
     <Card>
@@ -72,9 +39,9 @@ export function Mt5SyncSection({
             {status.lastSyncResult ? ` — ${status.lastSyncResult}` : ""}
           </p>
         ) : null}
-        <form onSubmit={sync} className="flex flex-wrap items-end gap-3">
+        <form onSubmit={submit} className="flex flex-wrap items-end gap-3">
           <Field label="Akun" htmlFor="m5-account" className="min-w-40">
-            <Select id="m5-account" name="accountId" defaultValue={accounts[0]?.id ?? ""} required>
+            <Select id="m5-account" name="accountId" defaultValue={accounts[0]?.id ?? ""} required onChange={reset} disabled={loading}>
               {accounts.length === 0 && <option value="">Belum ada akun trading aktif</option>}
               {accounts.map((a) => (
                 <option key={a.id} value={a.id}>{a.name} ({a.currency})</option>
@@ -88,15 +55,20 @@ export function Mt5SyncSection({
               type="file"
               accept=".xlsx"
               required
+              onChange={reset}
+              disabled={loading}
               className="w-full rounded-lg border border-line bg-panel-2 px-3 py-2 text-xs text-muted file:mr-3 file:rounded-md file:border-0 file:bg-indigo-soft/20 file:px-2.5 file:py-1 file:text-xs file:text-indigo-soft"
             />
           </Field>
           <Button type="submit" disabled={loading || accounts.length === 0}>
-            <Upload className="h-4 w-4" aria-hidden /> {loading ? "Menyinkronkan…" : "Sinkronkan"}
+            <Upload className="h-4 w-4" aria-hidden />
+            {loading ? "Menyinkronkan…" : report?.pendingCashflows.length ? "Konfirmasi pilihan" : "Sinkronkan"}
           </Button>
+          <div className="w-full space-y-2">
+            {error ? <p className="text-xs text-loss" role="alert">{error}</p> : null}
+            {report && <Mt5ImportResult report={report} loading={loading} />}
+          </div>
         </form>
-        {error ? <p className="text-xs text-loss" role="alert">{error}</p> : null}
-        {result && <Mt5ImportResult report={result} />}
       </CardContent>
     </Card>
   );

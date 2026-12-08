@@ -33,7 +33,6 @@ export default async function AnalyticsPage() {
       <PageHeader
         title="Laporan & Analisis"
         subtitle="Evaluasi performa trading dan perkembangan proyek."
-        actions={<Badge tone="neutral">30 hari terakhir</Badge>}
       />
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -42,6 +41,7 @@ export default async function AnalyticsPage() {
           value={fmtUSDdelta(core.netPnl)}
           tone={core.netPnl.isPositive() ? "primary" : "loss"}
           icon={TrendingUp}
+          sub="Ledger · semua akun · seluruh riwayat (USD)"
         />
         <StatCard label="Tingkat Kemenangan" value={core.winRate !== null ? `${fmtNum(core.winRate, 1)}%` : "N/A"} icon={Percent} sub={`${core.wins}W / ${core.losses}L`} />
         <StatCard
@@ -77,7 +77,11 @@ export default async function AnalyticsPage() {
       <div className="grid gap-3 lg:grid-cols-2">
         <TableWrap>
           <Table>
-            <THead><TR><TH>Strategi</TH><TH className="text-right">Transaksi</TH><TH className="text-right">Tingkat Kemenangan</TH><TH className="text-right">Net P/L</TH></TR></THead>
+            <caption className="px-3 py-2 text-left text-sm font-semibold">
+              P&amp;L trade per strategi (USD)
+              <span className="mt-1 block text-xs font-normal text-muted">Semua akun · seluruh riwayat. Fee ledger terpisah tidak dialokasikan ke strategi. Biaya dalam P&amp;L trade tidak dipotong lagi.</span>
+            </caption>
+            <THead><TR><TH>Strategi</TH><TH className="text-right">Transaksi</TH><TH className="text-right">Tingkat Kemenangan</TH><TH className="text-right">P&amp;L Neto</TH></TR></THead>
             <TBody>
               {strategies.length === 0 ? (
                 <EmptyRow colSpan={4}>Belum ada data strategi</EmptyRow>

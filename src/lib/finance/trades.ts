@@ -23,9 +23,18 @@ export interface ExecutionLike {
   realizedPnl?: Decimal | number | string | null;
 }
 
+export function isCloseExecution({ kind }: Pick<ExecutionLike, "kind">) {
+  return kind === "CLOSE" || kind === "PARTIAL_CLOSE";
+}
+
 export interface InstrumentSpec {
   contractSize: Decimal | number | string;
   accountCurrency?: string;
+}
+
+/** Only USD-quoted instruments with a positive contract size can use USD pricing. */
+export function usdContractSize({ quoteCurrency, contractSize }: { quoteCurrency: string; contractSize: Decimal | null }) {
+  return quoteCurrency === "USD" && contractSize?.gt(0) ? contractSize : null;
 }
 
 export interface CloseResult {

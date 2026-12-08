@@ -1,23 +1,57 @@
+import { z } from "zod";
 import { requireUser } from "@/server/auth";
+import { getAccount } from "@/server/services/accounts";
 import { byStrategy, coreMetrics } from "@/server/services/analytics";
-import { handleRouteError, ok } from "@/lib/api";
+import { ApiError, handleRouteError, ok } from "@/lib/api";
+
+const isoDate = z.iso.date().or(z.iso.datetime({ offset: true }));
+
+function dateBound(value: string | null, name: "from" | "to") {
+  if (value === null) return undefined;
+  const date = new Date(value);
+  if (!isoDate.safeParse(value).success || value.startsWith("0000") || !Number.isFinite(date.getTime())) {
+    throw new ApiError(400, `Tanggal ${name} harus berupa tanggal ISO atau waktu ISO dengan zona waktu.`);
+  }
+  return date;
+}
 
 export async function GET(req: Request) {
   try {
     const user = await requireUser();
-    const url = new URL(req.url);
-    const accountId = url.searchParams.get("accountId") ?? undefined;
-    const from = url.searchParams.get("from");
-    const to = url.searchParams.get("to");
+    const { searchParams } = new URL(req.url);
+    const accountId = searchParams.get("accountId") || undefined;
+    const from = dateBound(searchParams.get("from"), "from");
+    const to = dateBound(searchParams.get("to"), "to");
+    if (from && to && from >= to) throw new ApiError(400, "Tanggal from harus sebelum to (batas akhir eksklusif).");
+    const account = accountId ? await getAccount(user.id, accountId) : undefined;
     const [core, strategies] = await Promise.all([
-      coreMetrics(user.id, {
-        ...(accountId ? { accountId } : {}),
-        ...(from ? { from: new Date(from) } : {}),
-        ...(to ? { to: new Date(to) } : {}),
-      }),
+      coreMetrics(user.id, { accountId, from, to }),
       byStrategy(user.id),
     ]);
-    return ok({ core, strategies });
+    return ok({
+      core,
+      strategies,
+      meta: {
+        filtersApplyTo: "core",
+        core: {
+          currency: account?.currency ?? "USD",
+          accountScope: account ? "single_account" : "all_accounts",
+          accountId: account?.id ?? null,
+          dateRange: { from: from?.toISOString() ?? null, toExclusive: to?.toISOString() ?? null },
+          netPnlSource: "ledger",
+          netPnlDateField: "occurredAt",
+          tradeStatsDateField: "exitAt",
+          includesSeparateLedgerFees: true,
+        },
+        strategies: {
+          currency: "USD",
+          accountScope: "all_accounts",
+          dateScope: "all_time",
+          netPnlSource: "trade.realizedPnl",
+          includesSeparateLedgerFees: false,
+        },
+      },
+    });
   } catch (e) {
     return handleRouteError(e);
   }

@@ -1,20 +1,147 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useId, useState, type FormEvent } from "react";
+import { Select } from "@/components/ui/field";
+import { fmtDateTimeID } from "@/lib/dates";
+import { fmtTradingMoney } from "@/lib/money";
 import type { ImportReport } from "@/server/services/imports";
 
-export function Mt5ImportResult({ report }: { report: ImportReport }) {
+const decisionField = (dealId: string) => `mt5-cashflow-${dealId}`;
+
+export function useMt5Import(endpoint: string, failure: string) {
+  const router = useRouter();
+  const [error, setError] = useState<string | null>(null);
+  const [upload, setUpload] = useState<{ accountId: string; report: ImportReport } | null>(null);
+  const report = upload?.report ?? null;
+  const [loading, setLoading] = useState(false);
+
+  function reset() {
+    setError(null);
+    setUpload(null);
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (loading) return;
+    setError(null);
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const accountId = data.get("accountId");
+    if (typeof accountId !== "string" || !accountId) {
+      setError("Pilih akun tujuan.");
+      return;
+    }
+    if (upload && report?.pendingCashflows.length && upload.accountId !== accountId) {
+      reset();
+      setError("Akun tujuan berubah. Unggah ulang laporan untuk akun yang dipilih.");
+      return;
+    }
+    const file = data.get("file");
+    if (!(file instanceof File) || file.size === 0) {
+      setError("Pilih berkas riwayat transaksi MT5 (.xlsx).");
+      return;
+    }
+    const decisions = report?.pendingCashflows.flatMap(({ dealId }) => {
+      const value = data.get(decisionField(dealId));
+      data.delete(decisionField(dealId));
+      return typeof value === "string" && value ? [{ dealId, ledgerId: value === "new" ? null : value }] : [];
+    });
+    if (decisions && report?.pendingCashflows.length) {
+      if (!decisions.length) {
+        setError("Pilih tindakan untuk setidaknya satu deal.");
+        return;
+      }
+      data.set("cashflowDecisions", JSON.stringify(decisions));
+    }
+    setLoading(true);
+    try {
+      const response = await fetch(endpoint, { method: "POST", body: data });
+      const body = await response.json();
+      if (!response.ok || !body.ok) {
+        setError(body.error ?? failure);
+        return;
+      }
+      const result: ImportReport = body.data;
+      if (report && decisions?.length) {
+        const submitted = new Set(decisions.map(({ dealId }) => dealId));
+        const unresolved = new Set(result.pendingCashflows.map(({ dealId }) => dealId));
+        const claimed = new Set(decisions.flatMap(({ dealId, ledgerId }) =>
+          ledgerId && !unresolved.has(dealId) && !result.errors.some((error) => error.startsWith(`Deal ${dealId} ·`)) ? [ledgerId] : []));
+        for (const { dealId } of decisions) {
+          const field = form.elements.namedItem(decisionField(dealId));
+          if (field instanceof HTMLSelectElement) field.value = "";
+        }
+        const deferred = report.pendingCashflows.filter(({ dealId }) => !submitted.has(dealId)).map((deal) => ({
+          ...deal,
+          candidates: deal.candidates.map((candidate) => claimed.has(candidate.id) ? { ...candidate, linked: true } : candidate),
+        }));
+        setUpload({ accountId, report: {
+          ...report,
+          depositsImported: report.depositsImported + result.depositsImported,
+          withdrawalsImported: report.withdrawalsImported + result.withdrawalsImported,
+          cashflowDuplicates: report.cashflowDuplicates + result.cashflowDuplicates,
+          cashflowsLinked: report.cashflowsLinked + result.cashflowsLinked,
+          pendingCashflows: [...deferred, ...result.pendingCashflows],
+          skipped: report.skipped + result.skipped,
+          errors: [...new Set([...report.errors, ...result.errors])],
+        } });
+      } else setUpload({ accountId, report: result });
+      router.refresh();
+    } catch {
+      setError("Tidak dapat menghubungi server.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return { error, report, loading, reset, submit };
+}
+
+export function Mt5ImportResult({ report, loading }: { report: ImportReport; loading: boolean }) {
+  const id = useId();
+  const date = (value: string) => `${fmtDateTimeID(value, "UTC")} UTC`;
   return (
     <div className="space-y-2 rounded-lg border border-primary/30 bg-primary/10 px-3 py-2 text-xs text-primary">
       <div role="status" className="space-y-1">
         <p>{report.imported} posisi baru, {report.reconciled} posisi terbuka ditutup, {report.duplicates} duplikat posisi dilewati.</p>
         <p>{report.depositsImported} setoran, {report.withdrawalsImported} penarikan, {report.cashflowDuplicates} duplikat arus kas dilewati.</p>
+        <p>{report.cashflowsLinked} arus kas ditautkan, {report.pendingCashflows.length} menunggu konfirmasi.</p>
         <p>{report.feesImported} biaya dicatat di buku besar, {report.feeDuplicates} duplikat biaya dilewati.</p>
         <p>{report.skipped} baris bermasalah.</p>
       </div>
+      {report.pendingCashflows.length > 0 && (
+        <fieldset disabled={loading} className="space-y-2 text-ink">
+          <legend className="font-semibold">Periksa kemungkinan setoran atau penarikan ganda</legend>
+          <p>Nominal yang sama belum tentu transaksi yang sama. Cocokkan dengan riwayat broker sebelum menautkan.</p>
+          <ul className="max-h-72 space-y-2 overflow-auto">
+            {report.pendingCashflows.map((deal) => (
+              <li key={deal.dealId} className="space-y-1 rounded border border-line p-2">
+                <label htmlFor={`${id}-${deal.dealId}`} className="block font-medium">
+                  {deal.type === "DEPOSIT" ? "Setoran" : "Penarikan"} · {fmtTradingMoney(deal.amount, deal.currency)} · Deal {deal.dealId}
+                </label>
+                <p className="break-words text-muted">Waktu laporan (diasumsikan UTC): {date(deal.occurredAt)}{deal.comment ? ` · ${deal.comment}` : ""}</p>
+                {deal.conflict && <p role="alert" className="text-loss">{deal.conflict}</p>}
+                <Select id={`${id}-${deal.dealId}`} name={decisionField(deal.dealId)} defaultValue="">
+                  <option value="">Nanti — jangan catat deal ini</option>
+                  {deal.candidates.map((candidate) => (
+                    <option key={candidate.id} value={candidate.id} disabled={candidate.linked}>
+                      {candidate.linked ? "Sudah ditautkan" : "Tautkan ke catatan"} · {date(candidate.occurredAt)} · #{candidate.id.slice(-6)}{candidate.note ? ` · ${candidate.note}` : ""}
+                    </option>
+                  ))}
+                  <option value="new">Impor sebagai transaksi baru</option>
+                </Select>
+              </li>
+            ))}
+          </ul>
+        </fieldset>
+      )}
       {report.registeredSymbols.length > 0 && <p>Simbol baru · {report.registeredSymbols.join(", ")}</p>}
       {report.errors.length > 0 && (
         <details>
           <summary className="cursor-pointer">Lihat baris bermasalah</summary>
           <ul className="mt-1 max-h-40 space-y-1 overflow-auto text-muted">
-            {report.errors.map((error) => <li key={error}>{error}</li>)}
+            {report.errors.map((error, i) => <li key={i}>{error}</li>)}
           </ul>
         </details>
       )}

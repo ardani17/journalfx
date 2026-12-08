@@ -16,7 +16,7 @@ export function presentAiJournalReport(analysis: AiJournalAnalysis) {
     ["Total trade", fmtNum(metrics.closedTrades, 0)],
     ["Tingkat kemenangan", metrics.winRate === null ? "N/A" : number(metrics.winRate) + "%"],
     ["Faktor laba", number(metrics.profitFactor)],
-    ["P&L Neto", money(metrics.netPnlUsd)],
+    ["P&L neto trade tertutup (USD)", money(metrics.netPnlUsd)],
     ["Rata-rata untung", money(metrics.avgWinUsd)],
     ["Rata-rata rugi", money(metrics.avgLossUsd)],
     ["Rasio untung/rugi terealisasi", number(metrics.realizedRiskReward)],
@@ -27,13 +27,14 @@ export function presentAiJournalReport(analysis: AiJournalAnalysis) {
     "SL tercatat " + coverage.withRecordedStop + "/" + scope.closedTrades +
     " · TP tercatat " + coverage.withRecordedTarget + "/" + scope.closedTrades +
     " · " + coverage.withJournal + " trade memiliki jurnal",
+    "Fee ledger terpisah tidak dialokasikan ke trade atau strategi. Biaya yang sudah tercermin dalam P&L trade tidak dipotong lagi.",
   ];
   if (metrics.avgR !== null) notes.push("Rata-rata R " + number(metrics.avgR) + "R dari " + coverage.withActualR + " trade.");
   if (coverage.withExitTime < scope.closedTrades) {
     notes.push("Drawdown menggunakan " + coverage.withExitTime + " trade dengan waktu exit tercatat.");
   }
   return {
-    scopeLabel: scope.closedTrades + " trade dianalisis · " + period,
+    scopeLabel: scope.closedTrades + " trade dianalisis · Rentang tanggal pembukaan: " + period,
     analyzedLabel: dateTime.format(new Date(analyzedAt)),
     sampleWarning: scope.closedTrades < AI_JOURNAL_SMALL_SAMPLE,
     tiles,

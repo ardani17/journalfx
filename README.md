@@ -72,7 +72,7 @@ Simpan rahasia di lingkungan server atau di `.env` privat. [Templat konfigurasi]
 
 ### MetaTrader 5
 
-Di **Jurnal Trading** atau bagian **Sinkronisasi MT5** di **Pengaturan**, unggah laporan **Trade History** berformat `.xlsx` berukuran maksimal 5 MB. Pilih akun tujuan dengan mata uang yang sesuai dengan laporan. Importer mencatat posisi tertutup, deposit, penarikan, dan biaya yang dikenali. Entri yang sudah tercatat pada akun tujuan dilewati saat file dengan riwayat yang sama diunggah kembali. Periksa ringkasan impor untuk melihat entri yang dilewati atau perlu dikoreksi.
+Di **Jurnal Trading** atau bagian **Sinkronisasi MT5** di **Pengaturan**, unggah laporan **Trade History** berformat `.xlsx` berukuran maksimal 5 MB. Pilih akun tujuan dengan mata uang yang sesuai dengan laporan. Importer mencatat posisi tertutup, setoran, penarikan, dan biaya yang dikenali. Deal MT5 yang sudah tercatat dilewati saat diunggah ulang. Jika nominal setoran atau penarikan sama dengan catatan manual di akun tujuan, periksa ringkasan impor: pilih **Tautkan ke catatan** hanya jika memang transaksi yang sama, **Impor sebagai transaksi baru** jika berbeda, atau **Nanti** untuk menundanya. Penautan tidak mengubah saldo atau penerimaan IDR. Jangan catat ulang secara manual setoran atau penarikan yang sudah diimpor.
 
 ### Telegram
 

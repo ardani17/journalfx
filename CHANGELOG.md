@@ -8,6 +8,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/) / releases are tagged `v
 
 ## [Unreleased]
 
+### Fixed
+
+- Review matching manual deposits and withdrawals before posting MT5 cashflows again. Linking a deal preserves the existing ledger entry and any IDR receipt.
+- Clarify that Journal date filters use opening dates and that analytics and AI/PDF trade totals have different fee coverage from the ledger.
+- Require broker-reported net P&L when recording closes for instruments that cannot be calculated in USD, such as USDJPY and USDCAD.
+
 ## [1.4.14] — 2026-12-07
 
 ### Added

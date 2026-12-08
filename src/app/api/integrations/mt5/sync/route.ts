@@ -15,8 +15,8 @@ export async function GET() {
 export async function POST(req: Request) {
   try {
     const user = await requireUser();
-    const { accountId, bytes } = await readMt5Upload(req);
-    return ok(await mt5Sync(user.id, accountId, bytes, req));
+    const { accountId, bytes, decisions } = await readMt5Upload(req);
+    return ok(await mt5Sync(user.id, accountId, bytes, req, decisions));
   } catch (e) {
     return handleRouteError(e);
   }

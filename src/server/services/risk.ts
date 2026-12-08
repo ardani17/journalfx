@@ -4,6 +4,7 @@ import { prisma } from "@/server/db";
 import { audit } from "@/server/audit";
 import { D, Decimal, tradingAmountToUsd } from "@/lib/money";
 import { adjustedDrawdown } from "@/lib/finance/risk";
+import { usdContractSize } from "@/lib/finance/trades";
 import { attributedLedger, computeBalance } from "./ledger";
 import { zonedPeriod } from "@/lib/dates";
 
@@ -48,8 +49,9 @@ export interface RiskStatus {
   settings: Awaited<ReturnType<typeof getRiskSettings>>;
   balance: Decimal;
   equity: Decimal;
-  openRisk: Decimal; // Σ initialRisk of open trades
+  openRisk: Decimal; // Σ known USD initialRisk of open trades
   openTrades: number;
+  openTradesWithoutUsdRisk: number;
   dayPnl: Decimal;
   weekPnl: Decimal;
   dayLimitUsedPct: number | null;
@@ -69,7 +71,8 @@ export async function riskStatus(userId: string): Promise<RiskStatus> {
     computeBalance(userId),
     userTimezone(userId),
     prisma.trade.findMany({
-      where: { userId, status: { in: ["OPEN", "PARTIAL"] } }, select: { initialRisk: true },
+      where: { userId, status: { in: ["OPEN", "PARTIAL"] } },
+      select: { initialRisk: true, instrument: { select: { quoteCurrency: true, contractSize: true } } },
     }),
     attributedLedger(userId),
   ]);
@@ -77,7 +80,8 @@ export async function riskStatus(userId: string): Promise<RiskStatus> {
   const equity = balance; // unrealized arrives with open trades pricing (v0.5 market data)
   const { start: dayStart } = zonedPeriod("DAILY", now, timezone);
   const { start: weekStart } = zonedPeriod("WEEKLY", now, timezone);
-  const openRisk = openTrades.reduce((sum, t) => sum.plus(D(t.initialRisk)), D(0));
+  const knownOpenRisks = openTrades.flatMap((t) => t.initialRisk !== null && usdContractSize(t.instrument) ? [t.initialRisk] : []);
+  const openRisk = knownOpenRisks.reduce((sum, risk) => sum.plus(risk), D(0));
   const posted = ledger.filter((row) => row.occurredAt <= now).map((row) => ({
     ...row, amountUsd: tradingAmountToUsd(row.amount, row.currency),
   }));
@@ -111,7 +115,7 @@ export async function riskStatus(userId: string): Promise<RiskStatus> {
     limit.gt(0) && balance.gt(0) ? Number(loss.div(balance.mul(limit.div(100))).times(100)) : null;
   const dayUsedPct = pctOfLimit(dayLoss, dayLimit);
   const weekUsedPct = pctOfLimit(weekLoss, weekLimit);
-  const openUsedPct = pctOfLimit(openRisk, maxOpen);
+  const openUsedPct = openTrades.length && !knownOpenRisks.length ? null : pctOfLimit(openRisk, maxOpen);
 
   if (dayUsedPct !== null && dayUsedPct >= 100) breaches.push("Batas loss harian tercapai — berhenti trading hari ini");
   if (weekUsedPct !== null && weekUsedPct >= 100) breaches.push("Batas loss mingguan tercapai — tinjau rencana minggu depan");
@@ -124,6 +128,7 @@ export async function riskStatus(userId: string): Promise<RiskStatus> {
     equity,
     openRisk,
     openTrades: openTrades.length,
+    openTradesWithoutUsdRisk: openTrades.length - knownOpenRisks.length,
     dayPnl,
     weekPnl,
     dayLimitUsedPct: dayUsedPct,

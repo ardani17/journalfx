@@ -1,6 +1,7 @@
 import { prisma } from "@/server/db";
 import { requireUser } from "@/server/auth";
 import { positionSize } from "@/lib/finance/risk";
+import { usdContractSize } from "@/lib/finance/trades";
 import { positionSizeSchema } from "@/lib/validation/planning";
 import { handleRouteError, ok, parseBody, ApiError } from "@/lib/api";
 
@@ -11,14 +12,16 @@ export async function POST(req: Request) {
     const instrument = await prisma.instrument.findFirst({
       where: { ownerId: null, symbol: input.symbol.toUpperCase() },
     });
-    if (!instrument || instrument.contractSize === null) throw new ApiError(404, `Spesifikasi ${input.symbol} tidak ditemukan`);
+    if (!instrument) throw new ApiError(404, `Spesifikasi ${input.symbol} tidak ditemukan`);
+    const contractSize = usdContractSize(instrument);
+    if (!contractSize) throw new ApiError(400, `Risiko ${instrument.symbol} tidak dapat dihitung dalam USD`);
 
     const result = positionSize({
       balance: input.balance,
       riskPct: input.riskPct,
       entry: input.entry,
       stopLoss: input.stopLoss,
-      contractSize: instrument.contractSize,
+      contractSize,
       costPerLot: input.costPerLot ?? 0,
       lotStep: instrument.lotStep,
       lotMin: instrument.lotMin,

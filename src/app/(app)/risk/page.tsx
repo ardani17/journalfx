@@ -39,6 +39,12 @@ export default async function RiskPage() {
         </div>
       ) : null}
 
+      {st.openTradesWithoutUsdRisk > 0 ? (
+        <p className="rounded-lg border border-line px-3 py-2 text-xs text-muted">
+          {st.openTradesWithoutUsdRisk} dari {st.openTrades} posisi terbuka tidak dihitung karena risiko dalam USD tidak diketahui.
+        </p>
+      ) : null}
+
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard label="Saldo" value={fmtUSD(st.balance)} icon={ShieldAlert} tone="info" />
         <StatCard
@@ -57,7 +63,7 @@ export default async function RiskPage() {
         />
         <StatCard
           label="Risiko Terbuka"
-          value={fmtUSD(st.openRisk)}
+          value={st.openTrades > 0 && st.openTrades === st.openTradesWithoutUsdRisk ? "—" : fmtUSD(st.openRisk)}
           icon={ShieldAlert}
           tone={st.openRiskUsedPct !== null && st.openRiskUsedPct >= 100 ? "loss" : "warn"}
           sub={`${st.openTrades} posisi terbuka`}

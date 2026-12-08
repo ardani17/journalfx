@@ -309,7 +309,8 @@ model AccountTransaction {
   occurredAt    DateTime
   note          String?
   sourceTradeId String? // trade that produced REALIZED_PNL
-  mt5DealId     String? // broker ID for an imported cash movement
+  mt5DealId     String? // broker ID for an imported or reconciled cash movement
+  mt5ReconciledAt DateTime? // set only when a deal is linked to an existing ledger entry
   withdrawalId  String?
   withdrawal    Withdrawal?    @relation(fields: [withdrawalId], references: [id], onDelete: SetNull)
   reversalOfId  String? @unique // this row reverses that row

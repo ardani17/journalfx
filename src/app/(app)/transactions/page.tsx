@@ -1,7 +1,7 @@
 import { requireUser } from "@/server/auth";
 import { listAccounts } from "@/server/services/accounts";
 import { listTransactionsQuery } from "@/lib/validation/ledger";
-import { canReverseLedgerEntry, listTransactions } from "@/server/services/ledger";
+import { listTransactions } from "@/server/services/ledger";
 import { PageHeader, PageShell } from "@/components/ui/page-header";
 import { TransactionsClient } from "./transactions-client";
 
@@ -39,7 +39,7 @@ export default async function TransactionsPage({
           occurredAt: t.occurredAt.toISOString(),
           note: t.note,
           mt5DealId: t.mt5DealId,
-          canReverse: t.reversals.length === 0 && canReverseLedgerEntry(t),
+          canReverse: t.canReverse,
         }))}
         total={total}
         activeType={type ?? ""}

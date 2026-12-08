@@ -87,12 +87,12 @@ test.afterAll(async () => {
   await db.$disconnect();
 });
 
-async function openReports(page: Page, sample: Array<{ pnl: number; session?: string; actualR?: number }>) {
+async function openReports(page: Page, sample: Array<{ pnl: number; session?: string; actualR?: number }>, currency = "USD") {
   const run = randomUUID();
   const user = await db.user.create({ data: { email: `ai-qa-${run}@example.invalid`, name: "AI Journal QA", googleSubject: `ai-qa-${run}` } });
   fixtureIds.push(user.id);
   const project = await db.project.create({ data: { userId: user.id, name: "QA", initialCapital: 100 } });
-  const account = await db.tradingAccount.create({ data: { userId: user.id, projectId: project.id, name: "QA" } });
+  const account = await db.tradingAccount.create({ data: { userId: user.id, projectId: project.id, name: "QA", currency } });
   const instrument = await db.instrument.create({ data: { ownerId: user.id, symbol: "QAAI", name: "Synthetic instrument", category: "metal" } });
   await db.trade.createMany({ data: sample.map(({ pnl, session, actualR }) => ({
     userId: user.id,
@@ -196,11 +196,52 @@ test("shows evidence and a review action for closed trades without journal entri
   const response = await generate(page);
   expect(response.status(), await response.text()).toBe(200);
   const report = page.getByRole("region", { name: "Laporan analisis AI" });
-  await expect(report.getByText("3 trade dianalisis", { exact: false })).toBeVisible();
+  await expect(report.getByText("3 trade dianalisis · Rentang tanggal pembukaan: 1 Jan 2020")).toBeVisible();
+  await expect(report.getByText("P&L neto trade tertutup (USD)", { exact: true })).toBeVisible();
   await expect(report.getByText("$20,00", { exact: true })).toBeVisible();
+  await expect(report.getByText("Fee ledger terpisah tidak dialokasikan ke trade atau strategi.", { exact: false })).toBeVisible();
   await expect(report.getByText("33,33%", { exact: true })).toBeVisible();
   await expect(report.getByText("Rata-rata R 0,50R dari 2 trade.")).toBeVisible();
   await expect(report.getByRole("heading", { name: "Evaluasi & Rencana Perbaikan" })).toBeVisible();
+});
+
+test("distinguishes standalone ledger fees from USC trade P&L in analytics and the AI report", async ({ page }) => {
+  test.skip(mode !== "mock", "Requires a deterministic report.");
+  const userId = await openReports(page, [{ pnl: 1000 }, { pnl: 0 }, { pnl: 0 }], "USC");
+  const trade = await db.trade.findFirstOrThrow({ where: { userId, realizedPnl: 1000 } });
+  const ledger = { userId, accountId: trade.accountId, currency: "USC", occurredAt: new Date("2020-01-02T10:00:00Z") };
+  await db.accountTransaction.createMany({ data: [
+    { ...ledger, type: "REALIZED_PNL", amount: 1000, sourceTradeId: trade.id },
+    { ...ledger, type: "FEE", amount: -100 },
+  ] });
+  await page.reload();
+  const strategyTable = page.getByRole("table", { name: /P&L trade per strategi \(USD\)/ });
+  await expect(strategyTable.getByRole("cell", { name: "+$10,00", exact: true })).toBeVisible();
+  await expect(page.getByText("Total P/L", { exact: true }).locator("..")).toContainText("+$9,00");
+
+  const filters = new URLSearchParams({ accountId: trade.accountId, from: "2020-01-02", to: "2020-01-03" });
+  const response = await page.request.get(`/api/analytics/summary?${filters}`);
+  expect(await response.json()).toMatchObject({ ok: true, data: {
+    core: { netPnl: "900", closedTrades: 0 },
+    strategies: [{ netPnl: "10", trades: 3 }],
+    meta: { core: { currency: "USC" }, strategies: { currency: "USD" } },
+  } });
+  expect((await generate(page)).status()).toBe(200);
+  const report = page.getByRole("region", { name: "Laporan analisis AI" });
+  await expect(report.getByText("P&L neto trade tertutup (USD)", { exact: true }).locator("..")).toContainText("$10,00");
+
+  const { projectId } = await db.tradingAccount.findUniqueOrThrow({ where: { id: trade.accountId } });
+  const usd = await db.tradingAccount.create({ data: { userId, projectId, name: "QA USD", currency: "USD" } });
+  await db.accountTransaction.deleteMany({ where: { userId, type: "FEE" } });
+  await db.accountTransaction.create({ data: { ...ledger, currency: "USD", accountId: usd.id, type: "REALIZED_PNL", amount: 20 } });
+  await page.goto("/journal");
+  await expect(page.getByText("P&L Neto", { exact: true }).locator("..")).toContainText("+$30,00");
+  await page.goto(`/journal?accountId=${trade.accountId}`);
+  await expect(page.getByText("P&L Neto", { exact: true }).locator("..")).toContainText("+1.000,00 USC");
+  await page.goto("/calendar?m=2020-01");
+  await expect(page.locator("#day-2020-01-02")).toContainText("+$30,00");
+  await page.goto("/dashboard");
+  await expect(page.getByText("Saldo Saat Ini", { exact: true }).locator("..")).toContainText("$30,00");
 });
 
 test("requests a new analysis for unchanged data and reflects the next saved database change", async ({ page }) => {
