@@ -8,6 +8,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/) / releases are tagged `v
 
 ## [Unreleased]
 
+## [1.4.15] — 2026-12-09
+
 ### Fixed
 
 - Review matching manual deposits and withdrawals before posting MT5 cashflows again. Linking a deal preserves the existing ledger entry and any IDR receipt.
