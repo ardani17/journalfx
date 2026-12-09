@@ -574,16 +574,27 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("PostgreSQL financial integrat
     await expect(importStatement(f.userId, f.accountId, bytes, undefined, decision))
       .resolves.toMatchObject({ feesImported: included ? 0 : 1, pendingCashflows: [] });
     await expect(importStatement(f.userId, f.accountId, bytes, undefined, decision))
-      .resolves.toMatchObject({ feesImported: 0, feeDuplicates: 1 });
+      .resolves.toMatchObject({ feesImported: 0, feeDuplicates: included ? 0 : 1 });
     expect(await mt5SyncStatus(f.userId)).toMatchObject({ stale: false });
-    await expect(importStatement(f.userId, f.accountId, bytes)).resolves.toMatchObject({ feesImported: 0, feeDuplicates: 1, pendingCashflows: [] });
+    await expect(importStatement(f.userId, f.accountId, bytes)).resolves.toMatchObject({ feesImported: 0, feeDuplicates: included ? 0 : 1, pendingCashflows: [] });
     expect(await prisma.accountTransaction.count({ where: { accountId: f.accountId, type: "FEE" } })).toBe(included ? 0 : 1);
     if (included) {
       await expect(importStatement(f.userId, f.accountId, bytes, undefined, [choice])).resolves.toMatchObject({ feesImported: 0, skipped: 1 });
+      const markerId = `mt5-included:${f.accountId}:${choice.dealId}`;
+      const marker = await prisma.auditLog.findUniqueOrThrow({ where: { id: markerId } });
+      await prisma.auditLog.update({ where: { id: markerId }, data: { after: { dealId: choice.dealId, amount: "-2", currency: "USD" } } });
       const again = await importStatement(f.userId, f.accountId, bytes);
-      const correction = [{ ...choice, feeToken: again.includedFees[0]!.feeToken }];
-      await expect(importStatement(f.userId, f.accountId, bytes, undefined, correction)).resolves.toMatchObject({ feesImported: 1 });
-      await expect(importStatement(f.userId, f.accountId, bytes, undefined, correction)).resolves.toMatchObject({ feeDuplicates: 1, feesImported: 0 });
+      expect(again.pendingCashflows).toMatchObject([{ dealId: choice.dealId, type: "FEE", conflict: expect.stringContaining("berbeda") }]);
+      const correction = [{ ...choice, feeToken: again.pendingCashflows[0]!.feeToken }];
+      const reviewed = await importStatement(f.userId, f.accountId, bytes, undefined, [{ ...correction[0]!, included: true }]);
+      expect(reviewed).toMatchObject({ feesImported: 0, pendingCashflows: [] });
+      expect(await prisma.auditLog.findUnique({ where: { id: markerId } })).toMatchObject({
+        after: { ...(marker.after as object), version: expect.any(String) },
+      });
+      await expect(importStatement(f.userId, f.accountId, bytes, undefined, correction)).rejects.toMatchObject({ status: 400 });
+      const post = [{ ...choice, feeToken: reviewed.includedFees[0]!.feeToken }];
+      await expect(importStatement(f.userId, f.accountId, bytes, undefined, post)).resolves.toMatchObject({ feesImported: 1 });
+      await expect(importStatement(f.userId, f.accountId, bytes, undefined, post)).resolves.toMatchObject({ feeDuplicates: 1, feesImported: 0 });
     } else {
       await prisma.accountTransaction.update({
         where: { accountId_mt5DealId: { accountId: f.accountId, mt5DealId: choice.dealId } }, data: { amount: -2 },

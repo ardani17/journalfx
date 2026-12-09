@@ -160,9 +160,12 @@ function parseDealFee(row: WorkbookRow, date1904: boolean): (Omit<Mt5Cashflow, "
   const dealId = brokerTicket(row.cells.get("B"));
   const occurredAt = reportTime(row.cells.get("A") ?? "", date1904);
   if (!dealId || !occurredAt) throw new Error("Nomor deal atau waktu fee tidak valid");
+  const rawSymbol = row.cells.get("C");
+  const symbol = rawSymbol ? instrumentSymbolSchema.safeParse(rawSymbol) : null;
+  if (symbol && !symbol.success) throw new Error("Simbol fee tidak valid");
   return {
     rowNumber: row.number, dealId, type: "FEE", amount, occurredAt,
-    symbol: row.cells.get("C")?.toUpperCase() ?? "", comment: "Fee deal " + dealId,
+    symbol: symbol?.data ?? "", comment: "Fee deal " + dealId,
   };
 }
 

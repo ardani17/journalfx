@@ -1,4 +1,4 @@
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { configuredAuthSecret } from "@/lib/session";
 import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/server/db";
@@ -18,6 +18,7 @@ export interface PendingCashflow {
   comment: string;
   conflict?: string;
   feeToken?: string;
+  symbol?: string;
   candidates: { id: string; occurredAt: string; note: string | null; linked: boolean }[];
   moreCandidates: boolean;
 }
@@ -61,11 +62,11 @@ export async function importStatement(
   }
   const selected = decisions && new Map(decisions.map((decision) => [decision.dealId, decision]));
   let uploadHash: string | undefined;
-  const feeToken = (dealId: string, recorded = false) => {
+  const feeToken = (dealId: string, version: string | null = null) => {
     const secret = configuredAuthSecret();
     if (!secret) throw new ApiError(500, "Konfirmasi biaya MT5 belum dikonfigurasi.");
     uploadHash ??= createHash("sha256").update(bytes).digest("hex");
-    return createHmac("sha256", secret).update(JSON.stringify(["mt5-fee", userId, accountId, uploadHash, dealId, recorded])).digest("hex");
+    return createHmac("sha256", secret).update(JSON.stringify(["mt5-fee", userId, accountId, uploadHash, dealId, version])).digest("hex");
   };
   const uniqueCashflows = new Map<string, (typeof cashflows)[number]>();
   const conflictingDeals = new Set<string>();
@@ -87,15 +88,28 @@ export async function importStatement(
       repeatedCashflows.set(row.dealId, (repeatedCashflows.get(row.dealId) ?? 0) + 1);
     } else conflictingDeals.add(row.dealId);
   }
-  const matchesFeeToken = (token: string, dealId: string, recorded = false) =>
-    timingSafeEqual(Buffer.from(token, "hex"), Buffer.from(feeToken(dealId, recorded), "hex"));
+  const matchesFeeToken = (token: string, dealId: string, version: string | null = null) =>
+    timingSafeEqual(Buffer.from(token, "hex"), Buffer.from(feeToken(dealId, version), "hex"));
   if (decisions && selected) {
     if (!selected.size || selected.size !== decisions.length || decisions.some(({ dealId, ledgerId, included, feeToken: token }) =>
       conflictingDeals.has(dealId) || (uniqueFees.has(dealId)
-        ? ledgerId !== null || !token || !/^[a-f0-9]{64}$/.test(token) ||
-          (!matchesFeeToken(token, dealId) && (included || !matchesFeeToken(token, dealId, true)))
+        ? ledgerId !== null || !token || !/^[a-f0-9]{64}$/.test(token)
         : !uniqueCashflows.has(dealId) || Boolean(included || token)))) {
       throw new ApiError(400, "Pilihan tidak cocok dengan laporan MT5. Unggah ulang laporan untuk meninjau deal.");
+    }
+    const feesToVerify = decisions.filter(({ dealId, feeToken: token }) => uniqueFees.has(dealId) && !matchesFeeToken(token!, dealId));
+    if (feesToVerify.length) {
+      const markers = await prisma.auditLog.findMany({
+        where: { userId, id: { in: feesToVerify.map(({ dealId }) => `mt5-included:${accountId}:${dealId}`) } },
+        select: { id: true, after: true },
+      });
+      const versions = new Map(markers.map(({ id, after }) => [id, (after as { version?: string } | null)?.version ?? "legacy"]));
+      for (const { dealId, feeToken: token } of feesToVerify) {
+        const version = versions.get(`mt5-included:${accountId}:${dealId}`);
+        if (!matchesFeeToken(token!, dealId) && (!version || !matchesFeeToken(token!, dealId, version))) {
+          throw new ApiError(400, "Pilihan tidak cocok dengan laporan MT5. Unggah ulang laporan untuk meninjau deal.");
+        }
+      }
     }
     const ledgerIds = decisions.flatMap(({ ledgerId }) => ledgerId === null ? [] : [ledgerId]);
     if (new Set(ledgerIds).size !== ledgerIds.length) {
@@ -230,8 +244,12 @@ export async function importStatement(
   const postedDeals = new Map((selected || !rows.length || report.interrupted ? [] : await prisma.accountTransaction.findMany({
     // Reconciled IDs can be unlinked; check those again under the write lock.
     where: { userId, accountId, mt5ReconciledAt: null, mt5DealId: { in: rows.map(({ dealId }) => dealId) } },
-    select: { mt5DealId: true, type: true, amount: true, currency: true },
+    select: { mt5DealId: true, type: true, amount: true, currency: true, occurredAt: true, note: true },
   })).map((row) => [row.mt5DealId, row]));
+  // ponytail: old fee rows have no symbol; compare it only when the importer recorded it.
+  const feeDiffers = (posted: { occurredAt: Date; note: string | null }, row: (typeof rows)[number]) =>
+    row.type === "FEE" && (posted.occurredAt.getTime() !== row.occurredAt.getTime() ||
+      (posted.note?.startsWith(`${row.comment} · `) && posted.note !== `${row.comment} · ${row.symbol || "—"}`));
   for (const row of rows) {
     if (report.interrupted || signal?.aborted) { report.interrupted = true; break; }
     if (conflictingDeals.has(row.dealId)) {
@@ -240,7 +258,7 @@ export async function importStatement(
       continue;
     }
     const posted = postedDeals.get(row.dealId);
-    if (posted && posted.type === row.type && posted.amount.eq(row.amount) && posted.currency === currency) {
+    if (posted && posted.type === row.type && posted.amount.eq(row.amount) && posted.currency === currency && !feeDiffers(posted, row)) {
       if (row.type === "FEE") report.feeDuplicates += 1 + (repeatedFees.get(row.dealId) ?? 0);
       else report.cashflowDuplicates += 1 + (repeatedCashflows.get(row.dealId) ?? 0);
       continue;
@@ -253,29 +271,53 @@ export async function importStatement(
       const ledgerId = decision?.ledgerId;
       const existing = await tx.accountTransaction.findUnique({
         where: { accountId_mt5DealId: { accountId, mt5DealId: row.dealId } },
-        select: { id: true, mt5ReconciledAt: true, type: true, amount: true, currency: true },
+        select: { id: true, mt5ReconciledAt: true, type: true, amount: true, currency: true, occurredAt: true, note: true },
       });
-      if (existing && (existing.type !== row.type || !existing.amount.eq(row.amount) || existing.currency !== currency)) return "conflict";
+      if (existing && (existing.type !== row.type || !existing.amount.eq(row.amount) || existing.currency !== currency || feeDiffers(existing, row))) return "conflict";
       if (existing) return !decision?.included && (ledgerId === undefined || (ledgerId === null ? !existing.mt5ReconciledAt : existing.id === ledgerId))
         ? "duplicate" : "already-resolved";
-      const feeForReview = (recorded = false): PendingCashflow => ({
+      const feeForReview = (version: string | null = null): PendingCashflow => ({
         dealId: row.dealId, type: "FEE", amount: row.amount.toString(), currency,
-        occurredAt: row.occurredAt.toISOString(), comment: row.comment, feeToken: feeToken(row.dealId, recorded),
+        occurredAt: row.occurredAt.toISOString(), comment: row.comment, feeToken: feeToken(row.dealId, version),
+        symbol: row.type === "FEE" ? row.symbol : undefined,
         candidates: [], moreCandidates: false,
       });
       const markerId = `mt5-included:${accountId}:${row.dealId}`;
       const marker = await tx.auditLog.findUnique({ where: { id: markerId, userId, action: "mt5-fee-included" }, select: { after: true } });
       if (marker) {
-        const stored = marker.after as { amount?: string; currency?: string } | null;
-        if (row.type !== "FEE" || stored?.amount !== row.amount.toString() || stored.currency !== currency) return "conflict";
-        if (!decision || decision.included) return { includedFee: feeForReview(true) };
-        if (!matchesFeeToken(decision.feeToken!, row.dealId, true)) return "already-resolved";
-        await tx.auditLog.update({ where: { id: markerId, userId }, data: { action: "mt5-fee-included-corrected" } });
+        if (row.type !== "FEE") return "conflict";
+        const stored = marker.after as { amount?: string; currency?: string; symbol?: string; occurredAt?: string; version?: string } | null;
+        const version = stored?.version ?? "legacy";
+        const same = stored?.amount === row.amount.toString() && stored.currency === currency &&
+          stored.symbol === row.symbol && stored.occurredAt === row.occurredAt.toISOString();
+        if (!decision) return same ? { includedFee: feeForReview(version) } : { pending: {
+          ...feeForReview(version), conflict: "Rincian biaya berbeda dari penandaan sebelumnya. Tinjau laporan broker sebelum mengonfirmasi ulang.",
+        } };
+        if (same && decision.included) return { includedFee: feeForReview(version) };
+        if (!matchesFeeToken(decision.feeToken!, row.dealId, version)) return "already-resolved";
+        if (!decision.included) {
+          const posting = await tx.accountTransaction.create({ data: {
+            userId, accountId, type: "FEE", amount: row.amount, currency, occurredAt: row.occurredAt,
+            note: `${row.comment} · ${row.symbol || "—"}`, mt5DealId: row.dealId,
+          }, select: { id: true } });
+          await tx.auditLog.update({ where: { id: markerId, userId }, data: { action: "mt5-fee-included-corrected" } });
+          await tx.auditLog.create({ data: {
+            userId, entity: "AccountTransaction", entityId: posting.id, action: "mt5-fee-correction-posted",
+            before: stored ?? {}, after: { markerId, dealId: row.dealId },
+          } });
+          return "imported";
+        }
       }
       if (row.type === "FEE" && decision?.included) {
-        await tx.auditLog.create({ data: { id: markerId, userId, entity: "TradingAccount", entityId: accountId,
-          action: "mt5-fee-included", after: { dealId: row.dealId, amount: row.amount.toString(), currency } } });
-        return { includedFee: feeForReview(true) };
+        const after = { dealId: row.dealId, amount: row.amount.toString(), currency, symbol: row.symbol,
+          occurredAt: row.occurredAt.toISOString(), version: randomUUID() };
+        if (marker) {
+          await tx.auditLog.update({ where: { id: markerId, userId }, data: { after } });
+          await tx.auditLog.create({ data: { userId, entity: "TradingAccount", entityId: accountId,
+            action: "mt5-fee-inclusion-correction", before: marker.after as object ?? {}, after: { markerId, ...after } } });
+        } else await tx.auditLog.create({ data: { id: markerId, userId, entity: "TradingAccount", entityId: accountId,
+          action: "mt5-fee-included", after } });
+        return { includedFee: feeForReview(after.version) };
       }
       if (row.type === "FEE" && ledgerId !== null && await tx.trade.findFirst({
         where: { userId, accountId, status: "CLOSED", fees: { not: 0 }, entryAt: { lte: row.occurredAt }, exitAt: { gte: row.occurredAt },
@@ -353,7 +395,8 @@ export async function importStatement(
       await tx.accountTransaction.create({
         data: {
           userId, accountId, type: row.type, amount: row.amount, currency: account.currency,
-          occurredAt: row.occurredAt, note: row.comment.slice(0, MAX_CASHFLOW_COMMENT_CHARS), mt5DealId: row.dealId, withdrawalId: withdrawal?.id,
+          occurredAt: row.occurredAt, note: row.type === "FEE" ? `${row.comment} · ${row.symbol || "—"}` : row.comment.slice(0, MAX_CASHFLOW_COMMENT_CHARS),
+          mt5DealId: row.dealId, withdrawalId: withdrawal?.id,
         },
       });
       return "imported";
@@ -365,11 +408,11 @@ export async function importStatement(
     if (typeof result === "object") {
       if (result.includedFee) {
         report.includedFees.push(result.includedFee);
-        report.feeDuplicates++;
+        if (!selected) report.feeDuplicates += repeatedFees.get(row.dealId) ?? 0;
       } else report.pendingCashflows.push(result.pending);
     } else if (result === "conflict") {
       report.skipped++;
-      report.errors.push(`Deal ${row.dealId} · Jenis, nominal, atau mata uang berbeda dari catatan yang sudah ada.`);
+      report.errors.push(`Deal ${row.dealId} · Rincian deal (jenis, nominal, mata uang, waktu, atau simbol) berbeda dari catatan yang sudah ada.`);
     } else if (result === "already-resolved") {
       report.skipped++;
       report.errors.push(`Deal ${row.dealId} · Sudah dicatat dengan pilihan lain. Periksa buku besar.`);

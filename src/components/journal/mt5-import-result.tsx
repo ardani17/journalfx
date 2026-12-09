@@ -15,10 +15,17 @@ export function useMt5Import(endpoint: string, failure: string) {
   const [upload, setUpload] = useState<{ accountId: string; report: ImportReport } | null>(null);
   const report = upload?.report ?? null;
   const [loading, setLoading] = useState(false);
+  const [correcting, setCorrecting] = useState(false);
+
+  function updateCorrection(event: FormEvent<HTMLFormElement>) {
+    setCorrecting(Array.from(event.currentTarget.querySelectorAll<HTMLSelectElement>("select[data-fee-correction]"))
+      .some((field) => field.value === "new"));
+  }
 
   function reset() {
     setError(null);
     setUpload(null);
+    setCorrecting(false);
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -32,7 +39,7 @@ export function useMt5Import(endpoint: string, failure: string) {
       setError("Pilih akun tujuan.");
       return;
     }
-    if (upload && report?.pendingCashflows.length && upload.accountId !== accountId) {
+    if (upload && upload.accountId !== accountId) {
       reset();
       setError("Akun tujuan berubah. Unggah ulang laporan untuk akun yang dipilih.");
       return;
@@ -52,11 +59,11 @@ export function useMt5Import(endpoint: string, failure: string) {
       return typeof choice === "string" && choice ? [{ dealId, ledgerId: value === "new" || value === "included" ? null : choice,
         ...(feeToken ? { feeToken } : {}), ...(value === "included" ? { included: true } : {}) }] : [];
     });
-    if (decisions && report && (report.pendingCashflows.length || report.includedFees.length)) {
-      if (!decisions.length) {
-        setError("Pilih tindakan untuk setidaknya satu deal.");
-        return;
-      }
+    if (report?.pendingCashflows.length && !decisions?.length) {
+      setError("Pilih tindakan untuk setidaknya satu deal.");
+      return;
+    }
+    if (decisions?.length) {
       if (decisions.length > 250) {
         setError("Konfirmasi maksimal 250 deal per permintaan.");
         return;
@@ -83,6 +90,7 @@ export function useMt5Import(endpoint: string, failure: string) {
         const unresolved = new Set(result.pendingCashflows.map(({ dealId }) => dealId));
         const claimed = new Set(decisions.flatMap(({ dealId, ledgerId }) =>
           ledgerId && !unresolved.has(dealId) && !result.errors.some((error) => error.startsWith(`Deal ${dealId} ·`)) ? [ledgerId] : []));
+        setCorrecting(false);
         for (const { dealId } of decisions) {
           const field = form.elements.namedItem(decisionField(dealId));
           if (field instanceof HTMLSelectElement) field.value = "";
@@ -115,7 +123,7 @@ export function useMt5Import(endpoint: string, failure: string) {
     }
   }
 
-  return { error, report, loading, reset, submit };
+  return { error, report, loading, reset, submit, updateCorrection, confirming: correcting || Boolean(report?.pendingCashflows.length) };
 }
 
 export function Mt5ImportResult({ report, loading }: { report: ImportReport; loading: boolean }) {
@@ -127,7 +135,7 @@ export function Mt5ImportResult({ report, loading }: { report: ImportReport; loa
         <p>{report.imported} posisi baru, {report.reconciled} posisi terbuka ditutup, {report.duplicates} duplikat posisi dilewati.</p>
         <p>{report.depositsImported} setoran, {report.withdrawalsImported} penarikan, {report.cashflowDuplicates} duplikat arus kas dilewati.</p>
         <p>{report.cashflowsLinked} arus kas ditautkan, {report.pendingCashflows.length} menunggu konfirmasi.</p>
-        <p>{report.feesImported} biaya dicatat di buku besar, {report.feeDuplicates} duplikat biaya dilewati.</p>
+        <p>{report.feesImported} biaya dicatat di buku besar, {report.feeDuplicates} duplikat biaya dilewati, {report.includedFees.length} sudah termasuk.</p>
         <p>{report.skipped} baris bermasalah.</p>
       </div>
       {report.pendingCashflows.length > 0 && (
@@ -138,7 +146,7 @@ export function Mt5ImportResult({ report, loading }: { report: ImportReport; loa
             {report.pendingCashflows.map((deal) => (
               <li key={deal.dealId} className="space-y-1 rounded border border-line p-2">
                 <label htmlFor={`${id}-${deal.dealId}`} className="block font-medium">
-                  {deal.type === "DEPOSIT" ? "Setoran" : deal.type === "WITHDRAWAL" ? "Penarikan" : "Biaya broker"} · {fmtTradingMoney(deal.amount, deal.currency)} · Deal {deal.dealId}
+                  {deal.type === "DEPOSIT" ? "Setoran" : deal.type === "WITHDRAWAL" ? "Penarikan" : "Biaya broker"} · {fmtTradingMoney(deal.amount, deal.currency)} · Deal {deal.dealId}{deal.symbol ? ` · ${deal.symbol}` : ""}
                 </label>
                 <p className="break-words text-muted">Waktu laporan (diasumsikan UTC): {date(deal.occurredAt)}{deal.comment ? ` · ${deal.comment}` : ""}</p>
                 {deal.conflict && <p role="alert" className="text-loss">{deal.conflict}</p>}
@@ -167,8 +175,8 @@ export function Mt5ImportResult({ report, loading }: { report: ImportReport; loa
         <summary>Biaya ditandai sudah tercatat ({report.includedFees.length})</summary>
         <ul className="max-h-72 space-y-2 overflow-auto">
           {report.includedFees.map((fee) => <li key={fee.dealId}>
-            <label htmlFor={`${id}-${fee.dealId}`}>Deal {fee.dealId} · {fmtTradingMoney(fee.amount, fee.currency)} · {date(fee.occurredAt)}</label>
-            <Select id={`${id}-${fee.dealId}`} name={decisionField(fee.dealId)} defaultValue="" disabled={loading}>
+            <label htmlFor={`${id}-${fee.dealId}`}>Deal {fee.dealId}{fee.symbol ? ` · ${fee.symbol}` : ""} · {fmtTradingMoney(fee.amount, fee.currency)} · {date(fee.occurredAt)}</label>
+            <Select id={`${id}-${fee.dealId}`} name={decisionField(fee.dealId)} defaultValue="" disabled={loading} data-fee-correction>
               <option value="">Tetap sudah tercatat</option>
               <option value="new">Koreksi: impor sebagai biaya baru</option>
             </Select>
