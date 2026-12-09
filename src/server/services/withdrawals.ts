@@ -12,6 +12,7 @@ import { zonedPeriod } from "@/lib/dates";
 import type { WdRecommendation } from "@/lib/finance/withdrawal";
 import { convertUsdIdr, type JisdorQuote } from "@/lib/finance/exchange";
 import { getJisdorQuote } from "./jisdor";
+import { requireActiveAccount } from "./accounts";
 
 /**
  * Withdrawal lifecycle service.
@@ -352,7 +353,7 @@ export async function completeWithdrawal(
       throw new ApiError(409, "Ada debit penarikan dengan nominal sama. Pilih deal MT5 yang cocok (tautkan ulang dulu jika perlu), atau konfirmasi bahwa ini penarikan berbeda.");
     }
     if (!importedDebit) {
-      if (!current.accountId && !source.isActive) throw new ApiError(409, "Pilih akun sumber yang aktif untuk mencatat debit baru.");
+      if (!current.accountId) await requireActiveAccount(userId, source.id, tx);
       const cash = await tx.accountTransaction.aggregate({ where: { userId, accountId: source.id }, _sum: { amount: true } });
       if (tradingAmountToUsd(cash._sum.amount, source.currency).lt(D(current.amountUSD))) throw new ApiError(400, "Saldo akun sumber tidak mencukupi");
     }

@@ -25,16 +25,17 @@ export async function mt5SyncStatus(userId: string): Promise<SyncStatus> {
   });
   if (!last) return { lastSyncAt: null, lastSyncResult: null, stale: true, staleHours: null };
   const hours = (Date.now() - last.createdAt.getTime()) / 3_600_000;
-  const details = last.after as { summary?: string; pendingDealIds?: string[] } | null;
+  const details = last.after as { summary?: string; pendingDeals?: { dealId: string; type: "DEPOSIT" | "WITHDRAWAL"; amount: string; currency: string }[] } | null;
   let pending = last.action === "mt5-sync-pending";
   let summary = details?.summary ?? null;
-  if (pending && last.entityId && details?.pendingDealIds?.length) {
+  if (pending && last.entityId && details?.pendingDeals?.length) {
     const count = await prisma.accountTransaction.count({
-      where: { userId, accountId: last.entityId, mt5DealId: { in: details.pendingDealIds } },
+      where: { userId, accountId: last.entityId,
+        OR: details.pendingDeals.map(({ dealId, type, amount, currency }) => ({ mt5DealId: dealId, type, amount, currency })) },
     });
-    const remaining = details.pendingDealIds.length - count;
+    const remaining = details.pendingDeals.length - count;
     pending = remaining > 0;
-    summary = summary?.replace(/\d+ perlu konfirmasi pada permintaan ini/, `${remaining} masih perlu konfirmasi`) ?? null;
+    summary = summary?.replace(/\d+ perlu konfirmasi pada permintaan ini/, `${remaining} masih perlu konfirmasi pada unggahan terakhir`) ?? null;
   }
   return {
     lastSyncAt: last.createdAt,
@@ -63,7 +64,7 @@ export async function mt5Sync(
       action: decisions ? "mt5-confirm-cashflows" : pendingCashflows.length ? "mt5-sync-pending" : "mt5-sync",
       entity: "TradingAccount",
       entityId: accountId,
-      after: { summary, ...counts, pendingCashflows: pendingCashflows.length, pendingDealIds: pendingCashflows.map(({ dealId }) => dealId) },
+      after: { summary, ...counts, pendingCashflows: pendingCashflows.length, pendingDeals: pendingCashflows.map(({ dealId, type, amount, currency }) => ({ dealId, type, amount, currency })) },
     },
   });
   if (newEntries > 0) {

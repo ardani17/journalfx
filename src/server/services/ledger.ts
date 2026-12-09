@@ -187,7 +187,7 @@ export async function unlinkMt5Cashflow(userId: string, id: string, dealId: stri
     }
     await tx.auditLog.create({ data: {
       userId, action: "unlink-mt5-cashflow", entity: "AccountTransaction", entityId: id,
-      before: { accountId: entry.accountId, mt5DealId: entry.mt5DealId },
+      before: { accountId: entry.accountId, mt5DealId: entry.mt5DealId, mt5ReconciledAt: entry.mt5ReconciledAt?.toISOString() },
     } });
     return updated;
   });

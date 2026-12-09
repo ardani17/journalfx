@@ -511,10 +511,13 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("PostgreSQL financial integrat
     if (original) {
       const decision = [{ dealId: "920003", ledgerId: original.id }];
       await importStatement(f.userId, cent.id, bytes, undefined, decision);
-      await unlinkMt5Cashflow(f.userId, original.id, "920003");
+      const expected = new Date("2099-01-01");
+      await prisma.accountTransaction.update({ where: { id: original.id }, data: { mt5ReconciledAt: expected } });
+      await unlinkMt5Cashflow(f.userId, original.id, "920003", expected);
       await expect(completeWithdrawal(f.userId, pending.id, { fxRate: 18_000, receivedAmount: 180_000 }))
         .rejects.toMatchObject({ status: 409 });
       await importStatement(f.userId, cent.id, bytes, undefined, decision);
+      await expect(unlinkMt5Cashflow(f.userId, original.id, "920003", expected)).rejects.toMatchObject({ status: 409 });
     }
     const debit = await prisma.accountTransaction.findUniqueOrThrow({
       where: { accountId_mt5DealId: { accountId: cent.id, mt5DealId: "920003" } },

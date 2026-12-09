@@ -25,7 +25,7 @@ export function Mt5SyncSection({
           {status.stale ? (
             <Badge tone="warn">{status.lastSyncAt ? `Data ${status.staleHours} jam lalu` : "Belum disinkronkan"}</Badge>
           ) : (
-            <Badge tone="success">Segar</Badge>
+            <Badge tone="success">Unggahan terakhir selesai</Badge>
           )}
         </CardTitle>
       </CardHeader>

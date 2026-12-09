@@ -36,6 +36,10 @@ export interface ImportReport {
   registeredSymbols: string[];
 }
 
+function cashflowReference(comment: string) {
+  return comment.replace(/^(?:dp|deposit|wd|withdrawal)\b/i, "").trim().replace(/\s+/g, " ");
+}
+
 export async function importStatement(
   userId: string,
   accountId: string,
@@ -58,7 +62,7 @@ export async function importStatement(
   for (const row of cashflows) {
     const prior = uniqueCashflows.get(row.dealId);
     if (!prior) uniqueCashflows.set(row.dealId, row);
-    else if (prior.type === row.type && prior.amount.eq(row.amount) && prior.comment === row.comment && prior.occurredAt.getTime() === row.occurredAt.getTime()) {
+    else if (prior.type === row.type && prior.amount.eq(row.amount) && cashflowReference(prior.comment) === cashflowReference(row.comment) && prior.occurredAt.getTime() === row.occurredAt.getTime()) {
       repeatedCashflows.set(row.dealId, (repeatedCashflows.get(row.dealId) ?? 0) + 1);
     } else conflictingDeals.add(row.dealId);
   }
@@ -229,7 +233,7 @@ export async function importStatement(
         ? "duplicate" : "already-resolved";
       if (row.type === "FEE" && await tx.trade.findFirst({
         where: { userId, accountId, status: "CLOSED", fees: { not: 0 }, entryAt: { lte: row.occurredAt }, exitAt: { gte: row.occurredAt },
-          ...(row.symbol ? { instrument: { symbol: row.symbol } } : {}),
+          ...(row.symbol ? { instrument: { symbol: { in: [row.symbol, row.symbol.replace(/[^A-Z0-9]/g, "")] } } } : {}),
           executions: { some: { kind: "CLOSE", externalId: { startsWith: `import:${accountId}:` } } } },
         select: { id: true },
       })) {
@@ -253,7 +257,14 @@ export async function importStatement(
           select: { id: true, withdrawalId: true },
         }) : null;
         if (candidate) {
-          const mt5ReconciledAt = new Date();
+          const previousLinks = await tx.auditLog.findMany({
+            where: { userId, entity: "AccountTransaction", entityId: candidate.id, action: "unlink-mt5-cashflow" },
+            select: { before: true },
+          });
+          const mt5ReconciledAt = new Date(previousLinks.reduce((next, audit) => {
+            const previous = Date.parse((audit.before as { mt5ReconciledAt?: string } | null)?.mt5ReconciledAt ?? "");
+            return Number.isFinite(previous) ? Math.max(next, previous + 1) : next;
+          }, Date.now()));
           const withdrawalId = row.type === "WITHDRAWAL" && !candidate.withdrawalId ? (await createWithdrawal()).id : undefined;
           if (row.type === "WITHDRAWAL" && candidate.withdrawalId) {
             await tx.withdrawal.updateMany({
