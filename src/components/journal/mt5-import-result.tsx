@@ -42,16 +42,17 @@ export function useMt5Import(endpoint: string, failure: string) {
       setError("Pilih berkas riwayat transaksi MT5 (.xlsx).");
       return;
     }
-    const decisions = report?.pendingCashflows.flatMap(({ dealId }) => {
+    const decisions = report && [...report.pendingCashflows, ...report.includedFees].flatMap(({ dealId, feeToken }) => {
       const value = data.get(decisionField(dealId));
       data.delete(decisionField(dealId));
       const manualField = `${decisionField(dealId)}-older`;
       const manual = data.get(manualField);
       data.delete(manualField);
       const choice = value === "older" ? manual : value;
-      return typeof choice === "string" && choice ? [{ dealId, ledgerId: value === "new" ? null : choice }] : [];
+      return typeof choice === "string" && choice ? [{ dealId, ledgerId: value === "new" || value === "included" ? null : choice,
+        ...(feeToken ? { feeToken } : {}), ...(value === "included" ? { included: true } : {}) }] : [];
     });
-    if (decisions && report?.pendingCashflows.length) {
+    if (decisions && report && (report.pendingCashflows.length || report.includedFees.length)) {
       if (!decisions.length) {
         setError("Pilih tindakan untuk setidaknya satu deal.");
         return;
@@ -101,6 +102,7 @@ export function useMt5Import(endpoint: string, failure: string) {
           feesImported: report.feesImported + result.feesImported,
           feeDuplicates: report.feeDuplicates + result.feeDuplicates,
           pendingCashflows: [...deferred, ...result.pendingCashflows],
+          includedFees: [...report.includedFees.filter(({ dealId }) => !submitted.has(dealId)), ...result.includedFees],
           skipped: report.skipped + result.skipped,
           errors: [...new Set([...report.errors, ...result.errors])],
         } });
@@ -152,6 +154,7 @@ export function Mt5ImportResult({ report, loading }: { report: ImportReport; loa
                     </option>
                   ))}
                   {deal.moreCandidates && <option value="older">Tautkan memakai ID catatan lama</option>}
+                  {deal.feeToken && <option value="included">Sudah termasuk dalam posisi lama — jangan tambah biaya</option>}
                   <option value="new">Impor sebagai transaksi baru</option>
                 </Select>
                 {deal.moreCandidates && <Input name={`${decisionField(deal.dealId)}-older`} aria-label={`ID ledger lama untuk deal ${deal.dealId}`} placeholder="ID catatan ledger lama" maxLength={64} pattern="[a-zA-Z0-9]{1,64}" required disabled />}
@@ -160,6 +163,18 @@ export function Mt5ImportResult({ report, loading }: { report: ImportReport; loa
           </ul>
         </fieldset>
       )}
+      {report.includedFees.length > 0 && <details>
+        <summary>Biaya ditandai sudah tercatat ({report.includedFees.length})</summary>
+        <ul className="max-h-72 space-y-2 overflow-auto">
+          {report.includedFees.map((fee) => <li key={fee.dealId}>
+            <label htmlFor={`${id}-${fee.dealId}`}>Deal {fee.dealId} · {fmtTradingMoney(fee.amount, fee.currency)} · {date(fee.occurredAt)}</label>
+            <Select id={`${id}-${fee.dealId}`} name={decisionField(fee.dealId)} defaultValue="" disabled={loading}>
+              <option value="">Tetap sudah tercatat</option>
+              <option value="new">Koreksi: impor sebagai biaya baru</option>
+            </Select>
+          </li>)}
+        </ul>
+      </details>}
       {report.registeredSymbols.length > 0 && <p>Simbol baru · {report.registeredSymbols.join(", ")}</p>}
       {report.errors.length > 0 && (
         <details>

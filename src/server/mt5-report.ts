@@ -228,7 +228,7 @@ export async function parseMt5Report(bytes: Buffer, signal?: AbortSignal) {
   throw new ApiError(400, "Bagian Positions atau Deals pada laporan Trade History MT5 tidak ditemukan");
 }
 
-export type CashflowDecision = { dealId: string; ledgerId: string | null };
+export type CashflowDecision = { dealId: string; ledgerId: string | null; feeToken?: string; included?: true };
 
 function readCashflowDecisions(form: FormData): CashflowDecision[] | undefined {
   if (!form.has("cashflowDecisions")) return undefined;
@@ -249,8 +249,11 @@ function readCashflowDecisions(form: FormData): CashflowDecision[] | undefined {
         (row.ledgerId !== null && (typeof row.ledgerId !== "string" || !/^[a-z0-9]{1,64}$/i.test(row.ledgerId)))) {
       throw invalid();
     }
+    if ((row.included !== undefined && row.included !== true) ||
+        (row.feeToken !== undefined && (typeof row.feeToken !== "string" || !/^[a-f0-9]{64}$/.test(row.feeToken)))) throw invalid();
     seen.add(row.dealId);
-    decisions.push({ dealId: row.dealId, ledgerId: row.ledgerId });
+    decisions.push({ dealId: row.dealId, ledgerId: row.ledgerId,
+      ...(row.feeToken ? { feeToken: row.feeToken } : {}), ...(row.included ? { included: true } : {}) });
   }
   return decisions;
 }

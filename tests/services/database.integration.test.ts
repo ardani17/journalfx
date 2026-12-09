@@ -549,7 +549,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("PostgreSQL financial integrat
     expect(await prisma.financialTransaction.count({ where: { withdrawalId: pending.id, amount: 180_000 } })).toBe(1);
   });
 
-  it("does not post a fee from a split export when an existing legacy position may already include it", async () => {
+  it.each([false, true])("resolves an ambiguous split-export fee once (previously included: %s)", async (included) => {
     const f = await fixture();
     const bytes = readFileSync(new URL("../fixtures/mt5-cashflows.xlsx", import.meta.url));
     const { fees } = await parseMt5Report(bytes);
@@ -564,13 +564,34 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("PostgreSQL financial integrat
       userId: f.userId, tradeId: legacy.id, kind: "CLOSE", quantity: 1, price: 110, realizedPnl: 8.75,
       executedAt: legacy.exitAt!, externalId: `import:${f.accountId}:${legacy.ticket}`,
     } });
-    const preview = await importStatement(f.userId, f.accountId, bytes);
+    const preview = await mt5Sync(f.userId, f.accountId, bytes);
     expect(preview).toMatchObject({ feesImported: 0, pendingCashflows: [{ dealId: fees[0]!.dealId, type: "FEE" }] });
-    const decision = [{ dealId: fees[0]!.dealId, ledgerId: null }];
+    const choice = { dealId: fees[0]!.dealId, ledgerId: null, feeToken: preview.pendingCashflows[0]!.feeToken };
+    const decision = [{ ...choice, ...(included ? { included: true as const } : {}) }];
+    const differentAccount = await createAccount(f.userId, { name: "Another fee account" });
+    await expect(importStatement(f.userId, differentAccount.id, bytes, undefined, decision)).rejects.toMatchObject({ status: 400 });
+    await expect(importStatement(f.userId, f.accountId, bytes, undefined, [{ ...choice, feeToken: undefined }])).rejects.toMatchObject({ status: 400 });
     await expect(importStatement(f.userId, f.accountId, bytes, undefined, decision))
-      .resolves.toMatchObject({ feesImported: 1, pendingCashflows: [] });
+      .resolves.toMatchObject({ feesImported: included ? 0 : 1, pendingCashflows: [] });
     await expect(importStatement(f.userId, f.accountId, bytes, undefined, decision))
       .resolves.toMatchObject({ feesImported: 0, feeDuplicates: 1 });
+    expect(await mt5SyncStatus(f.userId)).toMatchObject({ stale: false });
+    await expect(importStatement(f.userId, f.accountId, bytes)).resolves.toMatchObject({ feesImported: 0, feeDuplicates: 1, pendingCashflows: [] });
+    expect(await prisma.accountTransaction.count({ where: { accountId: f.accountId, type: "FEE" } })).toBe(included ? 0 : 1);
+    if (included) {
+      await expect(importStatement(f.userId, f.accountId, bytes, undefined, [choice])).resolves.toMatchObject({ feesImported: 0, skipped: 1 });
+      const again = await importStatement(f.userId, f.accountId, bytes);
+      const correction = [{ ...choice, feeToken: again.includedFees[0]!.feeToken }];
+      await expect(importStatement(f.userId, f.accountId, bytes, undefined, correction)).resolves.toMatchObject({ feesImported: 1 });
+      await expect(importStatement(f.userId, f.accountId, bytes, undefined, correction)).resolves.toMatchObject({ feeDuplicates: 1, feesImported: 0 });
+    } else {
+      await prisma.accountTransaction.update({
+        where: { accountId_mt5DealId: { accountId: f.accountId, mt5DealId: choice.dealId } }, data: { amount: -2 },
+      });
+      await expect(importStatement(f.userId, f.accountId, bytes, undefined, decision)).resolves.toMatchObject({
+        feesImported: 0, feeDuplicates: 0, skipped: 1, errors: [expect.stringContaining("nominal")],
+      });
+    }
   });
 
   it("deduplicates concurrent imports and overlapping syncs while preserving the broker ledger", async () => {

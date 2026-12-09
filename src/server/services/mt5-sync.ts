@@ -34,9 +34,18 @@ export async function mt5SyncStatus(userId: string): Promise<SyncStatus> {
       select: { mt5DealId: true, type: true, amount: true, currency: true },
     });
     const byDeal = new Map(posted.map((row) => [row.mt5DealId, row]));
+    const feeIds = details.pendingDeals.filter(({ type }) => type === "FEE").map(({ dealId }) => `mt5-included:${last.entityId}:${dealId}`);
+    const included = feeIds.length ? await prisma.auditLog.findMany({
+      where: { id: { in: feeIds }, userId, entityId: last.entityId, action: "mt5-fee-included" }, select: { after: true },
+    }) : [];
+    const includedFees = new Set(included.map(({ after }) => {
+      const fee = after as { dealId: string; amount: string; currency: string };
+      return JSON.stringify([fee.dealId, fee.amount, fee.currency]);
+    }));
     const remaining = details.pendingDeals.filter(({ dealId, type, amount, currency }) => {
       const row = byDeal.get(dealId);
-      return !row || row.type !== type || !row.amount.eq(amount) || row.currency !== currency;
+      if (row) return row.type !== type || !row.amount.eq(amount) || row.currency !== currency;
+      return type !== "FEE" || !includedFees.has(JSON.stringify([dealId, amount, currency]));
     }).length;
     pending = remaining > 0;
     summary = summary?.replace(/\d+ perlu konfirmasi pada permintaan ini/, `${remaining} masih perlu konfirmasi pada unggahan terakhir`) ?? null;
@@ -61,14 +70,14 @@ export async function mt5Sync(
   const newEntries = report.imported + report.reconciled + report.depositsImported + report.withdrawalsImported + report.feesImported;
   const summary = `${report.imported} posisi baru, ${report.reconciled} posisi terbuka ditutup, ${report.duplicates} duplikat posisi. ${report.depositsImported} setoran, ${report.withdrawalsImported} penarikan, ${report.cashflowDuplicates} duplikat arus kas. ${report.cashflowsLinked} arus kas ditautkan, ${report.pendingCashflows.length} perlu konfirmasi pada permintaan ini. ${report.feesImported} biaya baru, ${report.feeDuplicates} duplikat biaya. ${report.skipped} baris bermasalah.`;
   if (report.interrupted || newEntries + report.duplicates + report.cashflowDuplicates + report.feeDuplicates + report.cashflowsLinked + report.pendingCashflows.length === 0) return { ...report, summary };
-  const { pendingCashflows, ...counts } = report;
+  const { pendingCashflows, includedFees, ...counts } = report;
   await prisma.auditLog.create({
     data: {
       userId,
       action: decisions ? "mt5-confirm-cashflows" : pendingCashflows.length ? "mt5-sync-pending" : "mt5-sync",
       entity: "TradingAccount",
       entityId: accountId,
-      after: { summary, ...counts, pendingCashflows: pendingCashflows.length, pendingDeals: pendingCashflows.map(({ dealId, type, amount, currency }) => ({ dealId, type, amount, currency })) },
+      after: { summary, ...counts, includedFees: includedFees.length, pendingCashflows: pendingCashflows.length, pendingDeals: pendingCashflows.map(({ dealId, type, amount, currency }) => ({ dealId, type, amount, currency })) },
     },
   });
   if (newEntries > 0) {
