@@ -9,7 +9,7 @@ import { createTradeEntry, findInstrumentBySymbol, lockTradeWrites, raiseInstrum
 
 export interface PendingCashflow {
   dealId: string;
-  type: "DEPOSIT" | "WITHDRAWAL";
+  type: "DEPOSIT" | "WITHDRAWAL" | "FEE";
   amount: string;
   currency: string;
   occurredAt: string;
@@ -67,7 +67,9 @@ export async function importStatement(
     } else conflictingDeals.add(row.dealId);
   }
   if (decisions && selected) {
-    if (!selected.size || selected.size !== decisions.length || [...selected.keys()].some((id) => !uniqueCashflows.has(id) || conflictingDeals.has(id))) {
+    const feeIds = new Set(fees.map(({ dealId }) => dealId));
+    if (!selected.size || selected.size !== decisions.length || [...selected].some(([id, ledgerId]) =>
+      uniqueCashflows.has(id) ? conflictingDeals.has(id) : !feeIds.has(id) || ledgerId !== null)) {
       throw new ApiError(400, "Deal yang dipilih tidak unik atau tidak ditemukan di laporan MT5.");
     }
     const ledgerIds = decisions.flatMap(({ ledgerId }) => ledgerId === null ? [] : [ledgerId]);
@@ -199,9 +201,7 @@ export async function importStatement(
     }
   }
 
-  const rows = selected
-    ? [...uniqueCashflows.values()].filter(({ dealId }) => selected.has(dealId))
-    : [...uniqueCashflows.values(), ...fees];
+  const rows = [...uniqueCashflows.values(), ...fees].filter(({ dealId }) => !selected || selected.has(dealId));
   const postedDeals = selected || !rows.length || report.interrupted ? new Set<string>() : new Set(
     (await prisma.accountTransaction.findMany({
       // Reconciled IDs can be unlinked; check those again under the write lock.
@@ -231,13 +231,19 @@ export async function importStatement(
       });
       if (existing) return ledgerId === undefined || (ledgerId === null ? !existing.mt5ReconciledAt : existing.id === ledgerId)
         ? "duplicate" : "already-resolved";
-      if (row.type === "FEE" && await tx.trade.findFirst({
+      if (row.type === "FEE" && ledgerId !== null && await tx.trade.findFirst({
         where: { userId, accountId, status: "CLOSED", fees: { not: 0 }, entryAt: { lte: row.occurredAt }, exitAt: { gte: row.occurredAt },
           ...(row.symbol ? { instrument: { symbol: { in: [row.symbol, row.symbol.replace(/[^A-Z0-9]/g, "")] } } } : {}),
           executions: { some: { kind: "CLOSE", externalId: { startsWith: `import:${accountId}:` } } } },
         select: { id: true },
       })) {
-        return "ambiguous";
+        const pending: PendingCashflow = {
+          dealId: row.dealId, type: row.type, amount: row.amount.toString(), currency,
+          occurredAt: row.occurredAt.toISOString(), comment: row.comment,
+          conflict: "Fee mungkin sudah tercatat pada posisi lama. Impor hanya jika broker mengonfirmasi biaya terpisah.",
+          candidates: [], moreCandidates: false,
+        };
+        return { pending };
       }
 
       const createWithdrawal = () => tx.withdrawal.create({
@@ -314,15 +320,12 @@ export async function importStatement(
       report.cashflowDuplicates += repeatedCashflows.get(row.dealId) ?? 0;
     }
     if (typeof result === "object") {
-      report.pendingCashflows.push(result.pending);
+      if (!report.pendingCashflows.some(({ dealId }) => dealId === result.pending.dealId)) report.pendingCashflows.push(result.pending);
     } else if (result === "already-resolved") {
       report.skipped++;
       report.errors.push(`Deal ${row.dealId} · Sudah dicatat dengan pilihan lain. Periksa buku besar.`);
     } else if (result === "linked") {
       report.cashflowsLinked++;
-    } else if (result === "ambiguous") {
-      report.skipped++;
-      report.errors.push("Baris " + row.rowNumber + " · Fee deal belum diimpor karena mungkin sudah tercatat pada posisi lama.");
     } else if (row.type === "FEE") {
       if (result === "imported") report.feesImported++;
       else report.feeDuplicates++;

@@ -56,6 +56,10 @@ export function useMt5Import(endpoint: string, failure: string) {
         setError("Pilih tindakan untuk setidaknya satu deal.");
         return;
       }
+      if (decisions.length > 250) {
+        setError("Konfirmasi maksimal 250 deal per permintaan.");
+        return;
+      }
       data.set("cashflowDecisions", JSON.stringify(decisions));
     }
     setLoading(true);
@@ -94,6 +98,8 @@ export function useMt5Import(endpoint: string, failure: string) {
           withdrawalsImported: report.withdrawalsImported + result.withdrawalsImported,
           cashflowDuplicates: report.cashflowDuplicates + result.cashflowDuplicates,
           cashflowsLinked: report.cashflowsLinked + result.cashflowsLinked,
+          feesImported: report.feesImported + result.feesImported,
+          feeDuplicates: report.feeDuplicates + result.feeDuplicates,
           pendingCashflows: [...deferred, ...result.pendingCashflows],
           skipped: report.skipped + result.skipped,
           errors: [...new Set([...report.errors, ...result.errors])],
@@ -124,13 +130,13 @@ export function Mt5ImportResult({ report, loading }: { report: ImportReport; loa
       </div>
       {report.pendingCashflows.length > 0 && (
         <fieldset disabled={loading} className="space-y-2 text-ink">
-          <legend className="font-semibold">Periksa kemungkinan setoran atau penarikan ganda</legend>
+          <legend className="font-semibold">Periksa kemungkinan transaksi ganda</legend>
           <p>Nominal yang sama belum tentu transaksi yang sama. Cocokkan dengan riwayat broker sebelum menautkan.</p>
           <ul className="max-h-72 space-y-2 overflow-auto">
             {report.pendingCashflows.map((deal) => (
               <li key={deal.dealId} className="space-y-1 rounded border border-line p-2">
                 <label htmlFor={`${id}-${deal.dealId}`} className="block font-medium">
-                  {deal.type === "DEPOSIT" ? "Setoran" : "Penarikan"} · {fmtTradingMoney(deal.amount, deal.currency)} · Deal {deal.dealId}
+                  {deal.type === "DEPOSIT" ? "Setoran" : deal.type === "WITHDRAWAL" ? "Penarikan" : "Biaya broker"} · {fmtTradingMoney(deal.amount, deal.currency)} · Deal {deal.dealId}
                 </label>
                 <p className="break-words text-muted">Waktu laporan (diasumsikan UTC): {date(deal.occurredAt)}{deal.comment ? ` · ${deal.comment}` : ""}</p>
                 {deal.conflict && <p role="alert" className="text-loss">{deal.conflict}</p>}

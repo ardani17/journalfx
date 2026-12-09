@@ -74,6 +74,8 @@ Simpan rahasia di lingkungan server atau di `.env` privat. [Templat konfigurasi]
 
 Di **Jurnal Trading** atau bagian **Sinkronisasi MT5** di **Pengaturan**, unggah laporan **Trade History** berformat `.xlsx` berukuran maksimal 5 MB. Pilih akun tujuan dengan mata uang yang sesuai dengan laporan. Importer mencatat posisi tertutup, setoran, penarikan, dan biaya yang dikenali. Deal MT5 yang sudah tercatat dilewati saat diunggah ulang. Jika laporan melebihi 5.000 baris atau memuat lebih dari 250 setoran dan penarikan, ekspor rentang yang lebih pendek. Jika nominal setoran atau penarikan sama dengan catatan manual di akun tujuan, periksa ringkasan impor: pilih **Tautkan ke catatan** hanya jika memang transaksi yang sama, **Impor sebagai transaksi baru** jika berbeda, atau **Nanti** untuk menundanya. Penautan tidak mengubah saldo atau penerimaan IDR. Jika salah menautkan, pilih **Lepas tautan MT5** di Transaksi Ledger, lalu unggah ulang laporan. Saat menyelesaikan pengajuan penarikan, pilih debit MT5 yang sudah tercatat jika itu transfer yang sama.
 
+Jika biaya MT5 mungkin sudah tercatat dalam posisi lama, biaya tampil untuk dikonfirmasi. Pilih **Impor sebagai transaksi baru** hanya jika telah memastikan biaya itu belum tercatat. Status sinkronisasi di Pengaturan merujuk pada unggahan terakhir, bukan seluruh akun.
+
 ### Telegram
 
 Isi `TELEGRAM_BOT_TOKEN` pada server. Untuk deployment dengan origin HTTPS publik, daftarkan webhook dari lingkungan yang memuat token dan `APP_ORIGIN`. Ulangi pendaftaran setelah rotasi token.

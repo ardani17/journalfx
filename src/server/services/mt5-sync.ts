@@ -25,15 +25,19 @@ export async function mt5SyncStatus(userId: string): Promise<SyncStatus> {
   });
   if (!last) return { lastSyncAt: null, lastSyncResult: null, stale: true, staleHours: null };
   const hours = (Date.now() - last.createdAt.getTime()) / 3_600_000;
-  const details = last.after as { summary?: string; pendingDeals?: { dealId: string; type: "DEPOSIT" | "WITHDRAWAL"; amount: string; currency: string }[] } | null;
+  const details = last.after as { summary?: string; pendingDeals?: { dealId: string; type: "DEPOSIT" | "WITHDRAWAL" | "FEE"; amount: string; currency: string }[] } | null;
   let pending = last.action === "mt5-sync-pending";
   let summary = details?.summary ?? null;
   if (pending && last.entityId && details?.pendingDeals?.length) {
-    const count = await prisma.accountTransaction.count({
-      where: { userId, accountId: last.entityId,
-        OR: details.pendingDeals.map(({ dealId, type, amount, currency }) => ({ mt5DealId: dealId, type, amount, currency })) },
+    const posted = await prisma.accountTransaction.findMany({
+      where: { userId, accountId: last.entityId, mt5DealId: { in: details.pendingDeals.map(({ dealId }) => dealId) } },
+      select: { mt5DealId: true, type: true, amount: true, currency: true },
     });
-    const remaining = details.pendingDeals.length - count;
+    const byDeal = new Map(posted.map((row) => [row.mt5DealId, row]));
+    const remaining = details.pendingDeals.filter(({ dealId, type, amount, currency }) => {
+      const row = byDeal.get(dealId);
+      return !row || row.type !== type || !row.amount.eq(amount) || row.currency !== currency;
+    }).length;
     pending = remaining > 0;
     summary = summary?.replace(/\d+ perlu konfirmasi pada permintaan ini/, `${remaining} masih perlu konfirmasi pada unggahan terakhir`) ?? null;
   }

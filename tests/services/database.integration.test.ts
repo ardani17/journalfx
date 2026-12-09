@@ -564,9 +564,13 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("PostgreSQL financial integrat
       userId: f.userId, tradeId: legacy.id, kind: "CLOSE", quantity: 1, price: 110, realizedPnl: 8.75,
       executedAt: legacy.exitAt!, externalId: `import:${f.accountId}:${legacy.ticket}`,
     } });
-    await expect(importStatement(f.userId, f.accountId, bytes)).resolves.toMatchObject({
-      feesImported: 0, errors: expect.arrayContaining([expect.stringContaining("mungkin sudah tercatat")]),
-    });
+    const preview = await importStatement(f.userId, f.accountId, bytes);
+    expect(preview).toMatchObject({ feesImported: 0, pendingCashflows: [{ dealId: fees[0]!.dealId, type: "FEE" }] });
+    const decision = [{ dealId: fees[0]!.dealId, ledgerId: null }];
+    await expect(importStatement(f.userId, f.accountId, bytes, undefined, decision))
+      .resolves.toMatchObject({ feesImported: 1, pendingCashflows: [] });
+    await expect(importStatement(f.userId, f.accountId, bytes, undefined, decision))
+      .resolves.toMatchObject({ feesImported: 0, feeDuplicates: 1 });
   });
 
   it("deduplicates concurrent imports and overlapping syncs while preserving the broker ledger", async () => {
