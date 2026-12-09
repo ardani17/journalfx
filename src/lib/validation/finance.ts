@@ -19,6 +19,8 @@ export const wdRequestSchema = z.object({
 });
 
 export const wdCompleteSchema = z.object({
+  accountId: z.string().trim().min(1).max(64).optional(),
+  mt5DealId: z.string().trim().regex(/^[1-9]\d{0,19}$/).nullable().optional(),
   fxRate: z.coerce.number().positive("Kurs USDIDR wajib diisi"),
   receivedAmount: z.coerce.number().min(0, "Jumlah diterima wajib diisi"),
   fees: z.coerce.number().min(0).optional(),

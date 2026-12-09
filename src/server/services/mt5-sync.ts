@@ -20,15 +20,15 @@ export interface SyncStatus {
 
 export async function mt5SyncStatus(userId: string): Promise<SyncStatus> {
   const last = await prisma.auditLog.findFirst({
-    where: { userId, action: "mt5-sync" },
-    orderBy: { createdAt: "desc" },
+    where: { userId, action: { in: ["mt5-sync", "mt5-sync-pending"] } },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
   });
   if (!last) return { lastSyncAt: null, lastSyncResult: null, stale: true, staleHours: null };
   const hours = (Date.now() - last.createdAt.getTime()) / 3_600_000;
   return {
     lastSyncAt: last.createdAt,
     lastSyncResult: (last.after as { summary?: string } | null)?.summary ?? null,
-    stale: hours > SYNC_STALE_AFTER_HOURS,
+    stale: last.action === "mt5-sync-pending" || hours > SYNC_STALE_AFTER_HOURS,
     staleHours: Math.round(hours),
   };
 }
@@ -39,16 +39,17 @@ export async function mt5Sync(
   bytes: Buffer,
   req?: Request,
   decisions?: CashflowDecision[],
+  signal = req?.signal,
 ) {
-  const report = await importStatement(userId, accountId, bytes, req, decisions);
+  const report = await importStatement(userId, accountId, bytes, req, decisions, signal);
   const newEntries = report.imported + report.reconciled + report.depositsImported + report.withdrawalsImported + report.feesImported;
   const summary = `${report.imported} posisi baru, ${report.reconciled} posisi terbuka ditutup, ${report.duplicates} duplikat posisi. ${report.depositsImported} setoran, ${report.withdrawalsImported} penarikan, ${report.cashflowDuplicates} duplikat arus kas. ${report.cashflowsLinked} arus kas ditautkan, ${report.pendingCashflows.length} perlu konfirmasi pada permintaan ini. ${report.feesImported} biaya baru, ${report.feeDuplicates} duplikat biaya. ${report.skipped} baris bermasalah.`;
-  if (newEntries + report.duplicates + report.cashflowDuplicates + report.feeDuplicates + report.cashflowsLinked === 0) return { ...report, summary };
+  if (report.interrupted || newEntries + report.duplicates + report.cashflowDuplicates + report.feeDuplicates + report.cashflowsLinked + report.pendingCashflows.length === 0) return { ...report, summary };
   const { pendingCashflows, ...counts } = report;
   await prisma.auditLog.create({
     data: {
       userId,
-      action: decisions ? "mt5-confirm-cashflows" : "mt5-sync",
+      action: decisions ? "mt5-confirm-cashflows" : pendingCashflows.length ? "mt5-sync-pending" : "mt5-sync",
       entity: "TradingAccount",
       entityId: accountId,
       after: { summary, ...counts, pendingCashflows: pendingCashflows.length },

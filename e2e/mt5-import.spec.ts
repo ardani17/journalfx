@@ -55,6 +55,9 @@ test("imports MT5 from Journal and Settings with localized feedback", async ({ p
     const debit = await prisma.accountTransaction.create({ data: {
       userId: user.id, accountId: cent.id, type: "WITHDRAWAL", amount: -1000, currency: "USC", occurredAt: new Date(), note: "Penarikan manual",
     } });
+    await prisma.accountTransaction.createMany({ data: Array.from({ length: 12 }, (_, i) => ({
+      userId: user.id, accountId: cent.id, type: "DEPOSIT", amount: 2000, currency: "USC", occurredAt: new Date(Date.now() + (i + 1) * 1000),
+    })) });
     await page.goto("/journal");
     await page.getByRole("button", { name: "Impor", exact: true }).click();
     await dialog.getByLabel("Akun Tujuan").selectOption(cent.id);
@@ -65,7 +68,14 @@ test("imports MT5 from Journal and Settings with localized feedback", async ({ p
     await expect(dialog.getByRole("status")).toContainText("2 menunggu konfirmasi");
     const deal = dialog.getByRole("combobox", { name: /Deal 920001/ });
     await expect(deal).toHaveValue("");
-    await deal.selectOption(deposit.id);
+    const older = dialog.getByRole("textbox", { name: "ID ledger lama untuk deal 920001" });
+    await expect(older).toBeDisabled();
+    await deal.selectOption("older");
+    await older.fill("invalid-id");
+    await deal.selectOption("new");
+    await expect(older).toBeDisabled();
+    await deal.selectOption("older");
+    await older.fill(deposit.id);
     expect(await (await submit(dialog.getByRole("button", { name: "Konfirmasi pilihan" }), "/api/trades/import")).json())
       .toMatchObject({ data: { cashflowsLinked: 1, pendingCashflows: [] } });
     await expect(dialog.getByRole("status")).toContainText("1 arus kas ditautkan, 1 menunggu konfirmasi");
@@ -80,7 +90,7 @@ test("imports MT5 from Journal and Settings with localized feedback", async ({ p
     expect(await (await submit(page.getByRole("button", { name: "Konfirmasi pilihan" }), "/api/integrations/mt5/sync")).json())
       .toMatchObject({ data: { cashflowsLinked: 1, pendingCashflows: [] } });
     expect(await prisma.accountTransaction.findUnique({ where: { id: debit.id } })).toMatchObject({ mt5DealId: "920003" });
-    expect(await prisma.accountTransaction.count({ where: { accountId: cent.id } })).toBe(2);
+    expect(await prisma.accountTransaction.count({ where: { accountId: cent.id } })).toBe(14);
   } finally {
     await prisma.user.delete({ where: { id: user.id } });
   }

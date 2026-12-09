@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { parseMt5Report, readMt5Upload } from "@/server/mt5-report";
+import { parseMt5Report, readMt5Upload, withMt5Upload } from "@/server/mt5-report";
 
 const report = readFileSync(new URL("../fixtures/mt5-history.xlsx", import.meta.url));
 const cashflowReport = readFileSync(new URL("../fixtures/mt5-cashflows.xlsx", import.meta.url));
@@ -55,6 +55,16 @@ describe("MT5 history workbook", () => {
         occurredAt: new Date("2026-11-02T22:48:58Z"), comment: "wd tr#demo",
       },
     ]);
+  });
+
+  it("releases an upload slot after a cancelled parse", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const user = "mt5-upload-test";
+    await expect(withMt5Upload(user, () => parseMt5Report(report, controller.signal)))
+      .rejects.toMatchObject({ status: 408 });
+    await expect(withMt5Upload(user, () => parseMt5Report(report)))
+      .resolves.toMatchObject({ currency: "USD" });
   });
 
   it("returns a validation error for a damaged workbook", async () => {

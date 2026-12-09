@@ -3,6 +3,8 @@ import { XMLParser } from "fast-xml-parser";
 import { fromBufferPromise, type Entry } from "yauzl";
 
 const MAX_XML_BYTES = 32 * 1024 * 1024;
+const MAX_RESOLVED_CELL_CHARS = 8 * 1024 * 1024;
+const MAX_WORKBOOK_ROWS = 20_000;
 const REPEATED_TAGS = new Set(["sheet", "Relationship", "si", "r", "row", "c"]);
 
 type TextNode = string | { "#text"?: string };
@@ -41,16 +43,20 @@ function decodeXml(bytes: Buffer) {
   return xml;
 }
 
-export async function* readWorkbookSheets(bytes: Buffer) {
+export async function* readWorkbookSheets(bytes: Buffer, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const zip = await fromBufferPromise(bytes, { validateEntrySizes: true });
   try {
     const entries = new Map<string, Entry>();
     for await (const entry of zip.eachEntry()) {
+      signal?.throwIfAborted();
       if (entries.has(entry.fileName)) throw new Error("Duplicate workbook entry");
       entries.set(entry.fileName, entry);
     }
 
     let remaining = MAX_XML_BYTES;
+    let remainingCellChars = MAX_RESOLVED_CELL_CHARS;
+    let remainingRows = MAX_WORKBOOK_ROWS;
     const parser = new XMLParser({
       ignoreAttributes: false,
       parseTagValue: false,
@@ -63,8 +69,16 @@ export async function* readWorkbookSheets(bytes: Buffer) {
       remaining -= entry.uncompressedSize;
       const stream = await zip.openReadStreamPromise(entry);
       const chunks: Buffer[] = [];
-      for await (const chunk of stream) chunks.push(chunk);
-      return parser.parse(decodeXml(Buffer.concat(chunks))) as T;
+      for await (const chunk of stream) {
+        signal?.throwIfAborted();
+        chunks.push(chunk);
+      }
+      const xml = decodeXml(Buffer.concat(chunks));
+      const rows = /<(?:[\w.-]+:)?row(?=[\s/>])/g;
+      while (rows.test(xml)) {
+        if (--remainingRows < 0) throw new Error("Workbook row budget exceeded");
+      }
+      return parser.parse(xml) as T;
     }
 
     const { workbook } = await readXml<{
@@ -96,7 +110,12 @@ export async function* readWorkbookSheets(bytes: Buffer) {
           if (!column) continue;
           const value = cell["@_t"] === "s" && cell.v !== undefined ? strings[Number(cell.v)]
             : cell["@_t"] === "inlineStr" ? cellText(cell.is) : cell.v;
-          if (value?.trim()) cells.set(column, value.trim());
+          if (typeof value !== "string") continue;
+          // Shared strings may be referenced many times; charge each resolved cell.
+          remainingCellChars -= value.length;
+          if (remainingCellChars < 0) throw new Error("Workbook cell text exceeds the limit");
+          const text = value.trim();
+          if (text) cells.set(column, text);
         }
         return { number: Number(row["@_r"]) || index + 1, cells };
       });

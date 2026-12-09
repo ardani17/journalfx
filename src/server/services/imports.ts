@@ -3,7 +3,7 @@ import { prisma } from "@/server/db";
 import { ApiError } from "@/lib/api";
 import { audit } from "@/server/audit";
 import { tradingAmountToUsd } from "@/lib/money";
-import { parseMt5Report, type CashflowDecision } from "@/server/mt5-report";
+import { checkMt5Cancellation, parseMt5Report, type CashflowDecision } from "@/server/mt5-report";
 import { requireActiveAccount } from "./accounts";
 import { createTradeEntry, findInstrumentBySymbol, lockTradeWrites, raiseInstrumentPricePrecision, recordTradeExecution } from "./trades";
 
@@ -16,6 +16,7 @@ export interface PendingCashflow {
   comment: string;
   conflict?: string;
   candidates: { id: string; occurredAt: string; note: string | null; linked: boolean }[];
+  moreCandidates: boolean;
 }
 
 export interface ImportReport {
@@ -30,6 +31,7 @@ export interface ImportReport {
   feesImported: number;
   feeDuplicates: number;
   skipped: number;
+  interrupted: boolean;
   errors: string[];
   registeredSymbols: string[];
 }
@@ -40,18 +42,28 @@ export async function importStatement(
   bytes: Buffer,
   req?: Request,
   decisions?: CashflowDecision[],
+  signal = req?.signal,
 ): Promise<ImportReport> {
+  checkMt5Cancellation(signal);
   const account = await requireActiveAccount(userId, accountId);
-  const { currency, positions, cashflows, fees, errors } = await parseMt5Report(bytes);
+  const { currency, positions, cashflows, fees, errors } = await parseMt5Report(bytes, signal);
+  checkMt5Cancellation(signal);
   if (currency !== account.currency) {
     throw new ApiError(400, `Mata uang laporan MT5 (${currency}) berbeda dengan akun tujuan (${account.currency}).`);
   }
   const selected = decisions && new Map(decisions.map(({ dealId, ledgerId }) => [dealId, ledgerId]));
-  const counts = new Map<string, number>();
-  for (const { dealId } of [...cashflows, ...fees]) counts.set(dealId, (counts.get(dealId) ?? 0) + 1);
-  const cashflowIds = new Set(cashflows.map(({ dealId }) => dealId));
+  const uniqueCashflows = new Map<string, (typeof cashflows)[number]>();
+  const conflictingDeals = new Set(fees.map(({ dealId }) => dealId));
+  const repeatedCashflows = new Map<string, number>();
+  for (const row of cashflows) {
+    const prior = uniqueCashflows.get(row.dealId);
+    if (!prior) uniqueCashflows.set(row.dealId, row);
+    else if (prior.type === row.type && prior.amount.eq(row.amount) && prior.occurredAt.getTime() === row.occurredAt.getTime()) {
+      repeatedCashflows.set(row.dealId, (repeatedCashflows.get(row.dealId) ?? 0) + 1);
+    } else conflictingDeals.add(row.dealId);
+  }
   if (decisions && selected) {
-    if (!selected.size || selected.size !== decisions.length || [...selected.keys()].some((id) => !cashflowIds.has(id) || counts.get(id) !== 1)) {
+    if (!selected.size || selected.size !== decisions.length || [...selected.keys()].some((id) => !uniqueCashflows.has(id) || conflictingDeals.has(id))) {
       throw new ApiError(400, "Deal yang dipilih tidak unik atau tidak ditemukan di laporan MT5.");
     }
     const ledgerIds = decisions.flatMap(({ ledgerId }) => ledgerId === null ? [] : [ledgerId]);
@@ -62,15 +74,44 @@ export async function importStatement(
   const report: ImportReport = {
     imported: 0, duplicates: 0, reconciled: 0, depositsImported: 0, withdrawalsImported: 0, cashflowDuplicates: 0,
     feesImported: 0, feeDuplicates: 0, cashflowsLinked: 0, pendingCashflows: [],
-    skipped: selected ? 0 : errors.length, errors: selected ? [] : errors, registeredSymbols: [],
+    skipped: selected ? 0 : errors.length, interrupted: false, errors: selected ? [] : errors, registeredSymbols: [],
   };
 
+  let failed = false;
+  try {
+    return await postRows();
+  } catch (error) {
+    failed = true;
+    throw error;
+  } finally {
+    await audit({ userId, action: "import", entity: "TradingAccount", entityId: accountId,
+      after: { ...report, failed, pendingCashflows: report.pendingCashflows.length }, req });
+  }
+
+  async function postRows(): Promise<ImportReport> {
   const legacyFeePositions: typeof positions = [];
+  const closedTickets = new Map<string, boolean>();
+  if (!selected && positions.length) {
+    const closed = await prisma.trade.findMany({
+      where: { userId, accountId, status: "CLOSED", ticket: { in: positions.map(({ ticket }) => ticket) } },
+      select: { ticket: true, fees: true, executions: { where: { externalId: { startsWith: `import:${accountId}:` } }, select: { externalId: true } } },
+    });
+    for (const trade of closed) if (trade.ticket) {
+      closedTickets.set(trade.ticket, !trade.fees.isZero() && trade.executions.some((entry) => entry.externalId === `import:${accountId}:${trade.ticket}`));
+    }
+  }
   for (const row of selected ? [] : positions) {
+    if (signal?.aborted) { report.interrupted = true; break; }
+    if (closedTickets.has(row.ticket)) {
+      report.duplicates++;
+      if (closedTickets.get(row.ticket)) legacyFeePositions.push(row);
+      continue;
+    }
     try {
       const result = await prisma.$transaction(async (tx) => {
         await lockTradeWrites(tx, userId);
         await requireActiveAccount(userId, accountId, tx);
+        if (signal?.aborted) return { kind: "interrupted" as const };
         const existingTrade = await tx.trade.findUnique({
           where: { accountId_ticket: { accountId, ticket: row.ticket } },
           include: {
@@ -135,6 +176,7 @@ export async function importStatement(
         return { kind: "imported" as const, registeredSymbol: existingInstrument ? null : row.symbol };
       });
 
+      if (result.kind === "interrupted") { report.interrupted = true; break; }
       switch (result.kind) {
         case "duplicate":
           report.duplicates++;
@@ -160,16 +202,31 @@ export async function importStatement(
     }
   }
 
-  const rows = selected ? cashflows.filter(({ dealId }) => selected.has(dealId)) : [...cashflows, ...fees];
+  const rows = selected
+    ? [...uniqueCashflows.values()].filter(({ dealId }) => selected.has(dealId))
+    : [...uniqueCashflows.values(), ...fees];
+  const postedDeals = selected || !rows.length || report.interrupted ? new Set<string>() : new Set(
+    (await prisma.accountTransaction.findMany({
+      // Reconciled IDs can be unlinked; check those again under the write lock.
+      where: { userId, accountId, mt5ReconciledAt: null, mt5DealId: { in: rows.map(({ dealId }) => dealId) } }, select: { mt5DealId: true },
+    })).flatMap(({ mt5DealId }) => mt5DealId ? [mt5DealId] : []),
+  );
   for (const row of rows) {
-    if (cashflowIds.has(row.dealId) && counts.get(row.dealId)! > 1) {
+    if (report.interrupted || signal?.aborted) { report.interrupted = true; break; }
+    if (uniqueCashflows.has(row.dealId) && conflictingDeals.has(row.dealId)) {
       report.skipped++;
-      report.errors.push(`Baris ${row.rowNumber} · Deal ${row.dealId} muncul lebih dari sekali. Periksa laporan MT5.`);
+      report.errors.push(`Baris ${row.rowNumber} · Deal ${row.dealId} memiliki data berbeda. Periksa laporan MT5.`);
+      continue;
+    }
+    if (postedDeals.has(row.dealId)) {
+      if (row.type === "FEE") report.feeDuplicates++;
+      else report.cashflowDuplicates += 1 + (repeatedCashflows.get(row.dealId) ?? 0);
       continue;
     }
     const result = await prisma.$transaction(async (tx) => {
       await lockTradeWrites(tx, userId);
       await requireActiveAccount(userId, accountId, tx);
+      if (signal?.aborted) return "interrupted";
       const ledgerId = selected?.get(row.dealId);
       const existing = await tx.accountTransaction.findUnique({
         where: { accountId_mt5DealId: { accountId, mt5DealId: row.dealId } },
@@ -193,16 +250,12 @@ export async function importStatement(
 
       if (row.type !== "FEE") {
         // ponytail: match exact amounts only; support split or net-of-fee transfers once broker references are available.
-        const candidates = await tx.accountTransaction.findMany({
-          where: {
-            userId, accountId, type: row.type, amount: row.amount, currency,
-            reversalOfId: null, reversals: { none: {} },
-            OR: [{ mt5DealId: null }, { mt5ReconciledAt: { not: null } }],
-          },
-          select: { id: true, occurredAt: true, note: true, mt5DealId: true, withdrawalId: true },
-          orderBy: [{ occurredAt: "desc" }, { id: "asc" }],
-        });
-        const candidate = ledgerId ? candidates.find((entry) => entry.id === ledgerId && !entry.mt5DealId) : undefined;
+        const match = { userId, accountId, type: row.type, amount: row.amount, currency,
+          reversalOfId: null, reversals: { none: {} } };
+        const candidate = ledgerId ? await tx.accountTransaction.findFirst({
+          where: { ...match, id: ledgerId, mt5DealId: null },
+          select: { id: true, withdrawalId: true },
+        }) : null;
         if (candidate) {
           const mt5ReconciledAt = new Date();
           const withdrawalId = row.type === "WITHDRAWAL" && !candidate.withdrawalId ? (await createWithdrawal()).id : undefined;
@@ -213,13 +266,21 @@ export async function importStatement(
           } });
           return "linked";
         }
+        const maxCandidates = 12;
+        const candidates = ledgerId === null ? [] : await tx.accountTransaction.findMany({
+          where: { ...match, OR: [{ mt5DealId: null }, { mt5ReconciledAt: { not: null } }] },
+          select: { id: true, occurredAt: true, note: true, mt5DealId: true },
+          orderBy: [{ occurredAt: "desc" }, { id: "asc" }],
+          take: maxCandidates + 1,
+        });
         if (ledgerId || (ledgerId === undefined && candidates.length)) {
           const pending: PendingCashflow = {
             dealId: row.dealId, type: row.type, amount: row.amount.toString(), currency,
             occurredAt: row.occurredAt.toISOString(), comment: row.comment,
             ...(ledgerId ? { conflict: "Catatan tidak lagi dapat ditautkan. Periksa pilihan lagi." } : {}),
-            candidates: candidates.map(({ id, occurredAt, note, mt5DealId }) => ({
-              id, occurredAt: occurredAt.toISOString(), note, linked: mt5DealId !== null,
+            moreCandidates: candidates.length > maxCandidates,
+            candidates: candidates.slice(0, maxCandidates).map(({ id, occurredAt, note, mt5DealId }) => ({
+              id, occurredAt: occurredAt.toISOString(), note: note?.slice(0, 300) ?? null, linked: mt5DealId !== null,
             })),
           };
           return { pending };
@@ -235,6 +296,10 @@ export async function importStatement(
       });
       return "imported";
     });
+    if (result === "interrupted") { report.interrupted = true; break; }
+    if (!selected && row.type !== "FEE" && (result === "duplicate" || result === "imported")) {
+      report.cashflowDuplicates += repeatedCashflows.get(row.dealId) ?? 0;
+    }
     if (typeof result === "object") {
       report.pendingCashflows.push(result.pending);
     } else if (result === "already-resolved") {
@@ -254,7 +319,6 @@ export async function importStatement(
   }
 
   report.registeredSymbols.sort();
-  await audit({ userId, action: "import", entity: "TradingAccount", entityId: accountId,
-    after: { ...report, pendingCashflows: report.pendingCashflows.length }, req });
   return report;
+  }
 }

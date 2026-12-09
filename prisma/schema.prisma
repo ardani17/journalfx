@@ -320,6 +320,7 @@ model AccountTransaction {
   reversals AccountTransaction[] @relation("Reversal")
 
   @@unique([accountId, mt5DealId])
+  @@index([userId, accountId, type, amount, currency, occurredAt(sort: Desc), id], map: "AccountTransaction_mt5_match_idx")
   @@index([userId, accountId, occurredAt])
   @@index([type, occurredAt])
 }

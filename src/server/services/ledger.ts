@@ -58,11 +58,10 @@ export function canReverseLedgerEntry(entry: {
   type: LedgerEntryType;
   sourceTradeId: string | null;
   withdrawalId: string | null;
-  mt5DealId: string | null;
   withdrawal: { receivedAmount: Decimal | null } | null;
 }) {
   return entry.type !== "REVERSAL" && !entry.sourceTradeId &&
-    (!entry.withdrawalId || Boolean(entry.mt5DealId && entry.withdrawal?.receivedAmount === null));
+    (!entry.withdrawalId || (entry.type === "WITHDRAWAL" && entry.withdrawal?.receivedAmount === null));
 }
 
 export async function listTransactions(userId: string, filter: TransactionFilter) {
@@ -82,7 +81,7 @@ export async function listTransactions(userId: string, filter: TransactionFilter
   const [items, total] = await Promise.all([
     prisma.accountTransaction.findMany({
       where,
-      orderBy: [{ occurredAt: "desc" }, { createdAt: "desc" }],
+      orderBy: [{ occurredAt: "desc" }, { createdAt: "desc" }, { id: "desc" }],
       take: filter.limit ?? 100,
       skip: filter.offset ?? 0,
       include: {
@@ -147,7 +146,7 @@ export async function reverseTransaction(userId: string, id: string, reason: str
         reversalOfId: original.id,
       },
     });
-    if (original.type === "WITHDRAWAL" && original.mt5DealId && original.withdrawalId) {
+    if (original.type === "WITHDRAWAL" && original.withdrawalId) {
       await tx.withdrawal.update({
         where: { id: original.withdrawalId, userId },
         data: { status: "CANCELLED" },
@@ -157,6 +156,31 @@ export async function reverseTransaction(userId: string, id: string, reason: str
   });
   await audit({ userId, action: "reverse", entity: "AccountTransaction", entityId: id, before: original, after: reversal, req });
   return reversal;
+}
+
+export async function unlinkMt5Cashflow(userId: string, id: string, dealId: string) {
+  return prisma.$transaction(async (tx) => {
+    await lockTradeWrites(tx, userId);
+    const entry = await tx.accountTransaction.findFirst({
+      where: { id, userId, mt5DealId: dealId, type: { in: ["DEPOSIT", "WITHDRAWAL"] }, mt5ReconciledAt: { not: null }, reversals: { none: {} } },
+      include: { withdrawal: { select: { receivedAmount: true } } },
+    });
+    if (!entry?.mt5DealId) throw new ApiError(404, "Tautan arus kas MT5 tidak ditemukan atau sudah berubah.");
+    if (entry.withdrawal?.receivedAmount != null && await tx.auditLog.findFirst({
+      where: { userId, entity: "Withdrawal", entityId: entry.withdrawalId, action: "match-mt5-withdrawal" }, select: { id: true },
+    })) throw new ApiError(409, "Gunakan Koreksi deal MT5 pada riwayat penarikan untuk memperbaiki tautan penerimaan ini.");
+    const updated = await tx.accountTransaction.update({ where: { id, userId }, data: {
+      mt5DealId: null, mt5ReconciledAt: null,
+    } });
+    if (entry.withdrawalId && entry.withdrawal?.receivedAmount === null) {
+      await tx.withdrawal.update({ where: { id: entry.withdrawalId, userId }, data: { completedAt: entry.occurredAt } });
+    }
+    await tx.auditLog.create({ data: {
+      userId, action: "unlink-mt5-cashflow", entity: "AccountTransaction", entityId: id,
+      before: { accountId: entry.accountId, mt5DealId: entry.mt5DealId },
+    } });
+    return updated;
+  });
 }
 
 export interface AccountBalance {

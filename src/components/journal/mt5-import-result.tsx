@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
-import { Select } from "@/components/ui/field";
+import { Input, Select } from "@/components/ui/field";
 import { fmtDateTimeID } from "@/lib/dates";
 import { fmtTradingMoney } from "@/lib/money";
 import type { ImportReport } from "@/server/services/imports";
@@ -45,7 +45,11 @@ export function useMt5Import(endpoint: string, failure: string) {
     const decisions = report?.pendingCashflows.flatMap(({ dealId }) => {
       const value = data.get(decisionField(dealId));
       data.delete(decisionField(dealId));
-      return typeof value === "string" && value ? [{ dealId, ledgerId: value === "new" ? null : value }] : [];
+      const manualField = `${decisionField(dealId)}-older`;
+      const manual = data.get(manualField);
+      data.delete(manualField);
+      const choice = value === "older" ? manual : value;
+      return typeof choice === "string" && choice ? [{ dealId, ledgerId: value === "new" ? null : choice }] : [];
     });
     if (decisions && report?.pendingCashflows.length) {
       if (!decisions.length) {
@@ -63,6 +67,12 @@ export function useMt5Import(endpoint: string, failure: string) {
         return;
       }
       const result: ImportReport = body.data;
+      if (result.interrupted) {
+        setUpload(null);
+        setError(`Impor terhenti. ${result.imported + result.reconciled} posisi dan ${result.depositsImported + result.withdrawalsImported + result.feesImported + result.cashflowsLinked} transaksi ledger telah dicatat atau ditautkan. Ekspor rentang lebih pendek untuk mengimpor baris yang tersisa ke akun yang sama.`);
+        router.refresh();
+        return;
+      }
       if (report && decisions?.length) {
         const submitted = new Set(decisions.map(({ dealId }) => dealId));
         const unresolved = new Set(result.pendingCashflows.map(({ dealId }) => dealId));
@@ -71,6 +81,8 @@ export function useMt5Import(endpoint: string, failure: string) {
         for (const { dealId } of decisions) {
           const field = form.elements.namedItem(decisionField(dealId));
           if (field instanceof HTMLSelectElement) field.value = "";
+          const manual = form.elements.namedItem(`${decisionField(dealId)}-older`);
+          if (manual instanceof HTMLInputElement) { manual.value = ""; manual.disabled = true; }
         }
         const deferred = report.pendingCashflows.filter(({ dealId }) => !submitted.has(dealId)).map((deal) => ({
           ...deal,
@@ -122,15 +134,21 @@ export function Mt5ImportResult({ report, loading }: { report: ImportReport; loa
                 </label>
                 <p className="break-words text-muted">Waktu laporan (diasumsikan UTC): {date(deal.occurredAt)}{deal.comment ? ` · ${deal.comment}` : ""}</p>
                 {deal.conflict && <p role="alert" className="text-loss">{deal.conflict}</p>}
-                <Select id={`${id}-${deal.dealId}`} name={decisionField(deal.dealId)} defaultValue="">
+                {deal.moreCandidates && <p className="text-muted">Hanya 12 catatan terbaru ditampilkan. Untuk catatan lama, salin ID dari Transaksi Ledger.</p>}
+                <Select id={`${id}-${deal.dealId}`} name={decisionField(deal.dealId)} defaultValue="" onChange={(event) => {
+                  const field = event.currentTarget.form?.elements.namedItem(`${decisionField(deal.dealId)}-older`);
+                  if (field instanceof HTMLInputElement) field.disabled = event.currentTarget.value !== "older";
+                }}>
                   <option value="">Nanti — jangan catat deal ini</option>
                   {deal.candidates.map((candidate) => (
                     <option key={candidate.id} value={candidate.id} disabled={candidate.linked}>
                       {candidate.linked ? "Sudah ditautkan" : "Tautkan ke catatan"} · {date(candidate.occurredAt)} · #{candidate.id.slice(-6)}{candidate.note ? ` · ${candidate.note}` : ""}
                     </option>
                   ))}
+                  {deal.moreCandidates && <option value="older">Tautkan memakai ID catatan lama</option>}
                   <option value="new">Impor sebagai transaksi baru</option>
                 </Select>
+                {deal.moreCandidates && <Input name={`${decisionField(deal.dealId)}-older`} aria-label={`ID ledger lama untuk deal ${deal.dealId}`} placeholder="ID catatan ledger lama" maxLength={64} pattern="[a-zA-Z0-9]{1,64}" required disabled />}
               </li>
             ))}
           </ul>

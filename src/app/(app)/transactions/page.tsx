@@ -10,15 +10,17 @@ export const metadata = { title: "Transaksi Ledger" };
 export default async function TransactionsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ type?: string; accountId?: string }>;
+  searchParams: Promise<{ type?: string; accountId?: string; offset?: string }>;
 }) {
   const [user, params] = await Promise.all([requireUser(), searchParams]);
   const parsedType = listTransactionsQuery.shape.type.safeParse(params.type);
   const type = parsedType.success ? parsedType.data : undefined;
   const accountId = typeof params.accountId === "string" ? params.accountId : undefined;
+  const rawOffset = Number(params.offset);
+  const offset = Number.isSafeInteger(rawOffset) && rawOffset > 0 && rawOffset <= 2_147_483_647 ? rawOffset : 0;
   const [accounts, { items, total }] = await Promise.all([
     listAccounts(user.id),
-    listTransactions(user.id, { type, accountId, limit: 100 }),
+    listTransactions(user.id, { type, accountId, limit: 100, offset }),
   ]);
 
   return (
@@ -39,9 +41,11 @@ export default async function TransactionsPage({
           occurredAt: t.occurredAt.toISOString(),
           note: t.note,
           mt5DealId: t.mt5DealId,
+          canUnlink: Boolean(t.mt5ReconciledAt && t.mt5DealId && !t.reversals.length),
           canReverse: t.canReverse,
         }))}
         total={total}
+        offset={offset}
         activeType={type ?? ""}
         activeAccountId={accountId ?? ""}
       />

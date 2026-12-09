@@ -51,7 +51,7 @@ export default async function AnalyticsPage() {
           sub={core.avgWin && core.avgLoss ? `AvgW ${fmtUSD(core.avgWin)} / AvgL ${fmtUSD(core.avgLoss)}` : undefined}
         />
         <StatCard
-          label="Ekspektasi / Trade"
+          label="Ekspektasi / Trade Tertutup"
           value={core.expectancy !== null ? fmtUSDdelta(core.expectancy) : "N/A"}
           icon={Target}
           sub={core.avgR !== null ? `Avg ${fmtNum(core.avgR, 2)}R` : undefined}
@@ -66,10 +66,10 @@ export default async function AnalyticsPage() {
       <Card>
         <CardHeader><CardTitle>P/L Harian (30 hari)</CardTitle></CardHeader>
         <CardContent>
-          {days.some((d) => d.trades > 0) ? (
+          {days.some((d) => d.hasRealizedPnl) ? (
             <DailyPnlChart data={days.map(({ date, pnl, trades }) => ({ date, pnl: pnl.toNumber(), trades }))} />
           ) : (
-            <p className="py-10 text-center text-xs text-faint">Belum ada trade tertutup — grafik P/L harian akan muncul di sini.</p>
+            <p className="py-10 text-center text-xs text-faint">Belum ada P/L ledger pada periode ini.</p>
           )}
         </CardContent>
       </Card>

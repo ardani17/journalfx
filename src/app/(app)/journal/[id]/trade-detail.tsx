@@ -157,6 +157,7 @@ function useTradeActions(trade: TradeDTO, openQty: ReturnType<typeof D>) {
 
   async function addClose(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (loading) return;
     setError(null);
     setLoading(true);
     const fd = new FormData(e.currentTarget);
@@ -174,12 +175,16 @@ function useTradeActions(trade: TradeDTO, openQty: ReturnType<typeof D>) {
           commission: fd.get("commission") || 0,
           swap: fd.get("swap") || 0,
           executedAt: executedAt ? new Date(executedAt).toISOString() : undefined,
+          externalId: `journal-close:${trade.id}:${trade.executions.length}`,
           reportedNetPnl: trade.requiresReportedPnl ? fd.get("reportedNetPnl") : undefined,
         }),
       });
       const body = await res.json();
       if (!res.ok || !body.ok) {
-        setError(body.error ?? "Gagal menutup posisi");
+        if (res.status === 409) {
+          setError("Posisi sudah berubah. Periksa riwayat eksekusi sebelum mencatat penutupan lagi.");
+          router.refresh();
+        } else setError(body.error ?? "Gagal menutup posisi");
         return;
       }
       router.refresh();
