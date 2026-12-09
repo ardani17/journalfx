@@ -243,7 +243,9 @@ for (const viewport of [
         await expect(table.getByRole("cell", { name: "SL+", exact: true })).toHaveCount(2);
         const plusDownloadEvent = page.waitForEvent("download");
         await exportCsv.click();
-        expect(await readFile(await (await plusDownloadEvent).path(), "utf8")).toMatch(/\r\n1,1,1,SL\+,.*?,USD/);
+        const plusCsvPath = testInfo.outputPath("simulasi-sl-plus.csv");
+        await (await plusDownloadEvent).saveAs(plusCsvPath);
+        expect(await readFile(plusCsvPath, "utf8")).toMatch(/\r\n1,1,1,SL\+,.*?,USD/);
         await slPlus.uncheck();
         await expect(filters.getByRole("button", { name: "Semua", exact: true })).toHaveAttribute("aria-pressed", "true");
         await expect(table.getByRole("cell", { name: "SL", exact: true })).toHaveCount(2);
