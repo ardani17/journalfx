@@ -57,9 +57,19 @@ export async function importStatement(
   }
   const selected = decisions && new Map(decisions.map(({ dealId, ledgerId }) => [dealId, ledgerId]));
   const uniqueCashflows = new Map<string, (typeof cashflows)[number]>();
-  const conflictingDeals = new Set(fees.map(({ dealId }) => dealId));
+  const conflictingDeals = new Set<string>();
+  const uniqueFees = new Map<string, (typeof fees)[number]>();
+  const repeatedFees = new Map<string, number>();
+  for (const fee of fees) {
+    const prior = uniqueFees.get(fee.dealId);
+    if (!prior) uniqueFees.set(fee.dealId, fee);
+    else if (prior.symbol === fee.symbol && prior.amount.eq(fee.amount) && prior.occurredAt.getTime() === fee.occurredAt.getTime()) {
+      repeatedFees.set(fee.dealId, (repeatedFees.get(fee.dealId) ?? 0) + 1);
+    } else conflictingDeals.add(fee.dealId);
+  }
   const repeatedCashflows = new Map<string, number>();
   for (const row of cashflows) {
+    if (uniqueFees.has(row.dealId)) conflictingDeals.add(row.dealId);
     const prior = uniqueCashflows.get(row.dealId);
     if (!prior) uniqueCashflows.set(row.dealId, row);
     else if (prior.type === row.type && prior.amount.eq(row.amount) && cashflowReference(prior.comment) === cashflowReference(row.comment) && prior.occurredAt.getTime() === row.occurredAt.getTime()) {
@@ -67,9 +77,8 @@ export async function importStatement(
     } else conflictingDeals.add(row.dealId);
   }
   if (decisions && selected) {
-    const feeIds = new Set(fees.map(({ dealId }) => dealId));
     if (!selected.size || selected.size !== decisions.length || [...selected].some(([id, ledgerId]) =>
-      uniqueCashflows.has(id) ? conflictingDeals.has(id) : !feeIds.has(id) || ledgerId !== null)) {
+      conflictingDeals.has(id) || (!uniqueCashflows.has(id) && (!uniqueFees.has(id) || ledgerId !== null)))) {
       throw new ApiError(400, "Deal yang dipilih tidak unik atau tidak ditemukan di laporan MT5.");
     }
     const ledgerIds = decisions.flatMap(({ ledgerId }) => ledgerId === null ? [] : [ledgerId]);
@@ -201,7 +210,7 @@ export async function importStatement(
     }
   }
 
-  const rows = [...uniqueCashflows.values(), ...fees].filter(({ dealId }) => !selected || selected.has(dealId));
+  const rows = [...uniqueCashflows.values(), ...uniqueFees.values()].filter(({ dealId }) => !selected || selected.has(dealId));
   const postedDeals = selected || !rows.length || report.interrupted ? new Set<string>() : new Set(
     (await prisma.accountTransaction.findMany({
       // Reconciled IDs can be unlinked; check those again under the write lock.
@@ -210,13 +219,13 @@ export async function importStatement(
   );
   for (const row of rows) {
     if (report.interrupted || signal?.aborted) { report.interrupted = true; break; }
-    if (uniqueCashflows.has(row.dealId) && conflictingDeals.has(row.dealId)) {
+    if (conflictingDeals.has(row.dealId)) {
       report.skipped++;
       report.errors.push(`Baris ${row.rowNumber} · Deal ${row.dealId} memiliki data berbeda. Periksa laporan MT5.`);
       continue;
     }
     if (postedDeals.has(row.dealId)) {
-      if (row.type === "FEE") report.feeDuplicates++;
+      if (row.type === "FEE") report.feeDuplicates += 1 + (repeatedFees.get(row.dealId) ?? 0);
       else report.cashflowDuplicates += 1 + (repeatedCashflows.get(row.dealId) ?? 0);
       continue;
     }
@@ -320,7 +329,7 @@ export async function importStatement(
       report.cashflowDuplicates += repeatedCashflows.get(row.dealId) ?? 0;
     }
     if (typeof result === "object") {
-      if (!report.pendingCashflows.some(({ dealId }) => dealId === result.pending.dealId)) report.pendingCashflows.push(result.pending);
+      report.pendingCashflows.push(result.pending);
     } else if (result === "already-resolved") {
       report.skipped++;
       report.errors.push(`Deal ${row.dealId} · Sudah dicatat dengan pilihan lain. Periksa buku besar.`);
@@ -329,6 +338,7 @@ export async function importStatement(
     } else if (row.type === "FEE") {
       if (result === "imported") report.feesImported++;
       else report.feeDuplicates++;
+      if (!selected) report.feeDuplicates += repeatedFees.get(row.dealId) ?? 0;
     } else if (result === "duplicate") report.cashflowDuplicates++;
     else if (row.type === "DEPOSIT") report.depositsImported++;
     else report.withdrawalsImported++;
