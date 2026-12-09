@@ -41,7 +41,8 @@ export default async function TransactionsPage({
           occurredAt: t.occurredAt.toISOString(),
           note: t.note,
           mt5DealId: t.mt5DealId,
-          canUnlink: Boolean(t.mt5ReconciledAt && t.mt5DealId && !t.reversals.length),
+          canUnlink: t.canUnlink,
+          mt5ReconciledAt: t.mt5ReconciledAt?.toISOString() ?? null,
           canReverse: t.canReverse,
         }))}
         total={total}

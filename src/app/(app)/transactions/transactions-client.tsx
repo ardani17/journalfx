@@ -29,6 +29,7 @@ interface Row {
   occurredAt: string;
   note: string | null;
   mt5DealId: string | null;
+  mt5ReconciledAt: string | null;
   canUnlink: boolean;
   canReverse: boolean;
 }
@@ -125,11 +126,12 @@ export function TransactionsClient({
   }
 
   async function unlink(row: Row) {
-    if (!row.mt5DealId || !window.confirm(`Lepas tautan deal ${row.mt5DealId}? Saldo dan penerimaan IDR tidak berubah.`)) return;
+    if (!row.mt5DealId || !row.mt5ReconciledAt || !window.confirm(`Lepas tautan deal ${row.mt5DealId}? Saldo dan penerimaan IDR tidak berubah.`)) return;
     setError(null);
     setLoading(true);
     try {
-      const res = await fetch(`/api/transactions/${row.id}/mt5-link?dealId=${encodeURIComponent(row.mt5DealId)}`, { method: "DELETE" });
+      const params = new URLSearchParams({ dealId: row.mt5DealId, expected: row.mt5ReconciledAt });
+      const res = await fetch(`/api/transactions/${row.id}/mt5-link?${params}`, { method: "DELETE" });
       const body = await res.json();
       if (!res.ok || !body.ok) { setError(body.error ?? "Gagal melepas tautan MT5."); return; }
       router.refresh();

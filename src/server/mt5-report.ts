@@ -9,7 +9,7 @@ const SECTIONS = new Set(["positions", "orders", "deals", "open positions", "wor
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 const MAX_REPORT_ROWS = 5_000;
 const MAX_CASHFLOW_ROWS = 250;
-const MAX_CASHFLOW_COMMENT_CHARS = 300;
+export const MAX_CASHFLOW_COMMENT_CHARS = 300;
 const IMPORT_TIMEOUT_MS = 55_000;
 export const mt5RequestSignal = (req: Request) => AbortSignal.any([req.signal, AbortSignal.timeout(IMPORT_TIMEOUT_MS)]);
 // ponytail: one app process in the supplied deployment; use shared admission before running replicas.
@@ -148,7 +148,7 @@ function parseCashflow(row: WorkbookRow, date1904: boolean): Mt5Cashflow | null 
   if (!amount || (type === "DEPOSIT" ? !amount.gt(0) : !amount.lt(0))) {
     throw new Error("Nominal atau tanda arus kas tidak valid");
   }
-  return { rowNumber: row.number, dealId, type, amount, occurredAt, comment: comment.slice(0, MAX_CASHFLOW_COMMENT_CHARS) };
+  return { rowNumber: row.number, dealId, type, amount, occurredAt, comment };
 }
 
 function parseDealFee(row: WorkbookRow, date1904: boolean): (Omit<Mt5Cashflow, "type"> & { type: "FEE"; symbol: string }) | null {

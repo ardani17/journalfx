@@ -43,7 +43,8 @@ interface Props {
     mt5DealId: string | null;
     canMatchMt5Debit: boolean;
     canRelinkReceipt: boolean;
-    createdAt: string; completedAt: string | null;
+    canCorrectAccount: boolean;
+    createdAt: string; updatedAt: string; completedAt: string | null;
   }[];
 }
 
@@ -204,7 +205,19 @@ export function WithdrawalsClient(props: Props) {
                     ) : w.canRelinkReceipt ? (
                       <Button variant="secondary" size="sm" disabled={loading} onClick={() => {
                         const dealId = window.prompt("Masukkan nomor deal MT5 yang benar. Saldo dan penerimaan IDR tidak berubah.")?.trim();
-                        if (dealId) void call(`/api/withdrawals/${w.id}/complete?dealId=${encodeURIComponent(dealId)}`, "PATCH");
+                        if (!dealId) return;
+                        const params = new URLSearchParams({ dealId, expected: w.updatedAt });
+                        if (w.canCorrectAccount) {
+                          const accounts = props.completionAccounts.map(({ name }, i) => `${i + 1}. ${name}`).join("\n");
+                          const answer = window.prompt(`Pilih nomor akun pengganti, atau kosongkan untuk akun saat ini:\n${accounts}`, "");
+                          if (answer === null) return;
+                          if (answer.trim()) {
+                            const account = props.completionAccounts[Number(answer) - 1];
+                            if (!account) { setError("Nomor akun tidak valid."); return; }
+                            params.set("accountId", account.id);
+                          }
+                        }
+                        void call(`/api/withdrawals/${w.id}/complete?${params}`, "PATCH");
                       }}>Koreksi deal MT5</Button>
                     ) : null}
                   </TD>

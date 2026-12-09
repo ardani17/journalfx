@@ -6,9 +6,11 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
   try {
     const user = await requireUser();
     const { id } = await params;
-    const dealId = new URL(req.url).searchParams.get("dealId");
-    if (!dealId || !/^[1-9]\d{0,19}$/.test(dealId)) throw new ApiError(400, "Nomor deal MT5 tidak valid.");
-    await unlinkMt5Cashflow(user.id, id, dealId);
+    const { searchParams } = new URL(req.url);
+    const dealId = searchParams.get("dealId");
+    const expected = new Date(searchParams.get("expected") ?? "");
+    if (!dealId || !/^[1-9]\d{0,19}$/.test(dealId) || !Number.isFinite(expected.getTime())) throw new ApiError(400, "Tautan MT5 tidak valid.");
+    await unlinkMt5Cashflow(user.id, id, dealId, expected);
     return ok(null);
   } catch (e) {
     return handleRouteError(e);

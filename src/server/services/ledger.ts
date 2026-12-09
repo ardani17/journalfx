@@ -92,7 +92,16 @@ export async function listTransactions(userId: string, filter: TransactionFilter
     }),
     prisma.accountTransaction.count({ where }),
   ]);
-  return { items: items.map(({ withdrawal, ...entry }) => ({ ...entry, canReverse: canReverseLedgerEntry({ ...entry, withdrawal }) && !entry.reversals.length })), total };
+  const receiptIds = items.flatMap((row) => row.mt5ReconciledAt && row.withdrawalId && row.withdrawal?.receivedAmount != null ? [row.withdrawalId] : []);
+  const receiptMatches = receiptIds.length ? await prisma.auditLog.findMany({
+    where: { userId, entity: "Withdrawal", action: "match-mt5-withdrawal", entityId: { in: receiptIds } },
+    distinct: ["entityId"], select: { entityId: true },
+  }) : [];
+  const matchedReceipts = new Set(receiptMatches.map(({ entityId }) => entityId));
+  return { items: items.map(({ withdrawal, ...entry }) => ({ ...entry,
+    canReverse: canReverseLedgerEntry({ ...entry, withdrawal }) && !entry.reversals.length,
+    canUnlink: Boolean(entry.mt5ReconciledAt && entry.mt5DealId && !entry.reversals.length && !matchedReceipts.has(entry.withdrawalId)),
+  })), total };
 }
 
 export async function createManualTransaction(
@@ -158,7 +167,7 @@ export async function reverseTransaction(userId: string, id: string, reason: str
   return reversal;
 }
 
-export async function unlinkMt5Cashflow(userId: string, id: string, dealId: string) {
+export async function unlinkMt5Cashflow(userId: string, id: string, dealId: string, expected?: Date) {
   return prisma.$transaction(async (tx) => {
     await lockTradeWrites(tx, userId);
     const entry = await tx.accountTransaction.findFirst({
@@ -166,6 +175,7 @@ export async function unlinkMt5Cashflow(userId: string, id: string, dealId: stri
       include: { withdrawal: { select: { receivedAmount: true } } },
     });
     if (!entry?.mt5DealId) throw new ApiError(404, "Tautan arus kas MT5 tidak ditemukan atau sudah berubah.");
+    if (expected && entry.mt5ReconciledAt?.getTime() !== expected.getTime()) throw new ApiError(409, "Tautan sudah berubah. Muat ulang ledger.");
     if (entry.withdrawal?.receivedAmount != null && await tx.auditLog.findFirst({
       where: { userId, entity: "Withdrawal", entityId: entry.withdrawalId, action: "match-mt5-withdrawal" }, select: { id: true },
     })) throw new ApiError(409, "Gunakan Koreksi deal MT5 pada riwayat penarikan untuk memperbaiki tautan penerimaan ini.");

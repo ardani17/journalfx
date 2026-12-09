@@ -3,7 +3,7 @@ import { prisma } from "@/server/db";
 import { ApiError } from "@/lib/api";
 import { audit } from "@/server/audit";
 import { tradingAmountToUsd } from "@/lib/money";
-import { checkMt5Cancellation, parseMt5Report, type CashflowDecision } from "@/server/mt5-report";
+import { checkMt5Cancellation, MAX_CASHFLOW_COMMENT_CHARS, parseMt5Report, type CashflowDecision } from "@/server/mt5-report";
 import { requireActiveAccount } from "./accounts";
 import { createTradeEntry, findInstrumentBySymbol, lockTradeWrites, raiseInstrumentPricePrecision, recordTradeExecution } from "./trades";
 
@@ -58,7 +58,7 @@ export async function importStatement(
   for (const row of cashflows) {
     const prior = uniqueCashflows.get(row.dealId);
     if (!prior) uniqueCashflows.set(row.dealId, row);
-    else if (prior.type === row.type && prior.amount.eq(row.amount) && prior.occurredAt.getTime() === row.occurredAt.getTime()) {
+    else if (prior.type === row.type && prior.amount.eq(row.amount) && prior.comment === row.comment && prior.occurredAt.getTime() === row.occurredAt.getTime()) {
       repeatedCashflows.set(row.dealId, (repeatedCashflows.get(row.dealId) ?? 0) + 1);
     } else conflictingDeals.add(row.dealId);
   }
@@ -89,22 +89,18 @@ export async function importStatement(
   }
 
   async function postRows(): Promise<ImportReport> {
-  const legacyFeePositions: typeof positions = [];
-  const closedTickets = new Map<string, boolean>();
+  const closedTickets = new Set<string>();
   if (!selected && positions.length) {
     const closed = await prisma.trade.findMany({
       where: { userId, accountId, status: "CLOSED", ticket: { in: positions.map(({ ticket }) => ticket) } },
-      select: { ticket: true, fees: true, executions: { where: { externalId: { startsWith: `import:${accountId}:` } }, select: { externalId: true } } },
+      select: { ticket: true },
     });
-    for (const trade of closed) if (trade.ticket) {
-      closedTickets.set(trade.ticket, !trade.fees.isZero() && trade.executions.some((entry) => entry.externalId === `import:${accountId}:${trade.ticket}`));
-    }
+    for (const trade of closed) if (trade.ticket) closedTickets.add(trade.ticket);
   }
   for (const row of selected ? [] : positions) {
     if (signal?.aborted) { report.interrupted = true; break; }
     if (closedTickets.has(row.ticket)) {
       report.duplicates++;
-      if (closedTickets.get(row.ticket)) legacyFeePositions.push(row);
       continue;
     }
     try {
@@ -133,8 +129,7 @@ export async function importStatement(
 
         if (existingTrade) {
           if (existingTrade.status === "CLOSED") {
-            return { kind: "duplicate" as const,
-              hasLegacyFees: !existingTrade.fees.isZero() && existingTrade.executions.some((entry) => entry.externalId === executionId) };
+            return { kind: "duplicate" as const };
           }
           const [entry] = existingTrade.executions;
           if (existingTrade.status !== "OPEN" || existingTrade.direction !== row.direction ||
@@ -148,7 +143,7 @@ export async function importStatement(
             data: { commission: row.commission, swap: row.swap },
           });
           await recordTradeExecution(tx, userId, existingTrade.id, close, row.netPnl.minus(existingTrade.fees.toString()));
-          return { kind: "reconciled" as const, hasLegacyFees: !existingTrade.fees.isZero() };
+          return { kind: "reconciled" as const };
         }
 
         const pricePrecision = Math.max(2, row.openPrice.decimalPlaces(), row.closePrice.decimalPlaces(),
@@ -180,11 +175,9 @@ export async function importStatement(
       switch (result.kind) {
         case "duplicate":
           report.duplicates++;
-          if (result.hasLegacyFees) legacyFeePositions.push(row);
           break;
         case "reconciled":
           report.reconciled++;
-          if (result.hasLegacyFees) legacyFeePositions.push(row);
           break;
         case "conflict":
           report.skipped++;
@@ -234,16 +227,19 @@ export async function importStatement(
       });
       if (existing) return ledgerId === undefined || (ledgerId === null ? !existing.mt5ReconciledAt : existing.id === ledgerId)
         ? "duplicate" : "already-resolved";
-      if (row.type === "FEE" && legacyFeePositions.some((position) =>
-        (!row.symbol || row.symbol === position.symbol) &&
-        position.openAt <= row.occurredAt && row.occurredAt <= position.closeAt)) {
+      if (row.type === "FEE" && await tx.trade.findFirst({
+        where: { userId, accountId, status: "CLOSED", fees: { not: 0 }, entryAt: { lte: row.occurredAt }, exitAt: { gte: row.occurredAt },
+          ...(row.symbol ? { instrument: { symbol: row.symbol } } : {}),
+          executions: { some: { kind: "CLOSE", externalId: { startsWith: `import:${accountId}:` } } } },
+        select: { id: true },
+      })) {
         return "ambiguous";
       }
 
       const createWithdrawal = () => tx.withdrawal.create({
         data: {
           userId, projectId: account.projectId, accountId, status: "COMPLETED",
-          amountUSD: tradingAmountToUsd(row.amount.abs(), currency), completedAt: row.occurredAt, note: row.comment,
+          amountUSD: tradingAmountToUsd(row.amount.abs(), currency), completedAt: row.occurredAt, note: row.comment.slice(0, MAX_CASHFLOW_COMMENT_CHARS),
         },
         select: { id: true },
       });
@@ -259,6 +255,12 @@ export async function importStatement(
         if (candidate) {
           const mt5ReconciledAt = new Date();
           const withdrawalId = row.type === "WITHDRAWAL" && !candidate.withdrawalId ? (await createWithdrawal()).id : undefined;
+          if (row.type === "WITHDRAWAL" && candidate.withdrawalId) {
+            await tx.withdrawal.updateMany({
+              where: { id: candidate.withdrawalId, userId, status: "COMPLETED", receivedAmount: null },
+              data: { completedAt: row.occurredAt },
+            });
+          }
           await tx.accountTransaction.update({ where: { id: candidate.id }, data: { mt5DealId: row.dealId, mt5ReconciledAt, withdrawalId } });
           await tx.auditLog.create({ data: {
             userId, action: "reconcile-mt5-cashflow", entity: "AccountTransaction", entityId: candidate.id,
@@ -276,7 +278,7 @@ export async function importStatement(
         if (ledgerId || (ledgerId === undefined && candidates.length)) {
           const pending: PendingCashflow = {
             dealId: row.dealId, type: row.type, amount: row.amount.toString(), currency,
-            occurredAt: row.occurredAt.toISOString(), comment: row.comment,
+            occurredAt: row.occurredAt.toISOString(), comment: row.comment.slice(0, MAX_CASHFLOW_COMMENT_CHARS),
             ...(ledgerId ? { conflict: "Catatan tidak lagi dapat ditautkan. Periksa pilihan lagi." } : {}),
             moreCandidates: candidates.length > maxCandidates,
             candidates: candidates.slice(0, maxCandidates).map(({ id, occurredAt, note, mt5DealId }) => ({
@@ -291,7 +293,7 @@ export async function importStatement(
       await tx.accountTransaction.create({
         data: {
           userId, accountId, type: row.type, amount: row.amount, currency: account.currency,
-          occurredAt: row.occurredAt, note: row.comment, mt5DealId: row.dealId, withdrawalId: withdrawal?.id,
+          occurredAt: row.occurredAt, note: row.comment.slice(0, MAX_CASHFLOW_COMMENT_CHARS), mt5DealId: row.dealId, withdrawalId: withdrawal?.id,
         },
       });
       return "imported";

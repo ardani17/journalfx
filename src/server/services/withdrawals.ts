@@ -256,12 +256,13 @@ export async function listWithdrawals(userId: string) {
   });
   const matched = await prisma.auditLog.findMany({ where: {
     userId, entity: "Withdrawal", action: "match-mt5-withdrawal", entityId: { in: withdrawals.map(({ id }) => id) },
-  }, distinct: ["entityId"], select: { entityId: true } });
-  const matchedIds = new Set(matched.map(({ entityId }) => entityId));
+  }, distinct: ["entityId"], select: { entityId: true, after: true } });
+  const matchedIds = new Map(matched.map(({ entityId, after }) => [entityId, (after as { allowAccountCorrection?: boolean } | null)?.allowAccountCorrection === true]));
   return withdrawals.map(({ transactions, ...withdrawal }) => ({
     ...withdrawal, mt5DealId: transactions[0]?.mt5DealId ?? null,
     canMatchMt5Debit: transactions.some((entry) => !entry.reversals.length),
     canRelinkReceipt: matchedIds.has(withdrawal.id),
+    canCorrectAccount: matchedIds.get(withdrawal.id) ?? false,
   }));
 }
 
@@ -351,6 +352,7 @@ export async function completeWithdrawal(
       throw new ApiError(409, "Ada debit penarikan dengan nominal sama. Pilih deal MT5 yang cocok (tautkan ulang dulu jika perlu), atau konfirmasi bahwa ini penarikan berbeda.");
     }
     if (!importedDebit) {
+      if (!current.accountId && !source.isActive) throw new ApiError(409, "Pilih akun sumber yang aktif untuk mencatat debit baru.");
       const cash = await tx.accountTransaction.aggregate({ where: { userId, accountId: source.id }, _sum: { amount: true } });
       if (tradingAmountToUsd(cash._sum.amount, source.currency).lt(D(current.amountUSD))) throw new ApiError(400, "Saldo akun sumber tidak mencukupi");
     }
@@ -378,7 +380,7 @@ export async function completeWithdrawal(
       await tx.withdrawal.update({ where: { id: importedDebit.withdrawalId, userId }, data: { status: "CANCELLED" } });
       await tx.auditLog.create({ data: {
         userId, action: "match-mt5-withdrawal", entity: "Withdrawal", entityId: id,
-        after: { ledgerId: importedDebit.id, placeholderId: importedDebit.withdrawalId },
+        after: { ledgerId: importedDebit.id, placeholderId: importedDebit.withdrawalId, allowAccountCorrection: current.accountId === null },
       } });
     } else {
       await tx.accountTransaction.create({ data: {
@@ -406,11 +408,12 @@ export async function completeWithdrawal(
   return result;
 }
 
-export async function relinkWithdrawalReceipt(userId: string, id: string, dealId: string) {
+export async function relinkWithdrawalReceipt(userId: string, id: string, dealId: string, expected: Date, accountId?: string) {
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${userId}))`;
     const current = await tx.withdrawal.findFirst({ where: { id, userId, status: "COMPLETED", receivedAmount: { not: null } } });
     if (!current?.accountId) throw new ApiError(404, "Penerimaan penarikan tidak ditemukan.");
+    if (current.updatedAt.getTime() !== expected.getTime()) throw new ApiError(409, "Tautan sudah berubah. Muat ulang riwayat penarikan.");
     const scope = { userId, accountId: current.accountId, type: "WITHDRAWAL" as const, reversals: { none: {} } };
     const old = await tx.accountTransaction.findFirst({ where: { ...scope, mt5DealId: { not: null }, withdrawalId: id } });
     if (!old) throw new ApiError(409, "Penarikan tidak memiliki tautan penerimaan MT5.");
@@ -419,16 +422,20 @@ export async function relinkWithdrawalReceipt(userId: string, id: string, dealId
         after: { path: ["ledgerId"], equals: old.id } },
       select: { after: true },
     });
-    const binding = match?.after as { placeholderId?: string } | undefined;
+    const binding = match?.after as { placeholderId?: string; allowAccountCorrection?: boolean } | undefined;
     if (!binding?.placeholderId) throw new ApiError(409, "Penarikan tidak memiliki tautan penerimaan MT5.");
     const placeholder = await tx.withdrawal.findFirst({ where: {
       id: binding.placeholderId, userId, accountId: current.accountId, status: "CANCELLED", receivedAmount: null,
     } });
-    if (!old || !placeholder) throw new ApiError(409, "Tautan penerimaan MT5 sudah berubah.");
-    if (old.mt5DealId === dealId) return current;
+    if (!placeholder) throw new ApiError(409, "Tautan penerimaan MT5 sudah berubah.");
+    const targetId = accountId ?? current.accountId;
+    if (targetId !== current.accountId && !binding.allowAccountCorrection) throw new ApiError(409, "Akun sumber pengajuan ini tidak dapat diganti.");
+    if (targetId === current.accountId && old.mt5DealId === dealId) return current;
+    const target = await tx.tradingAccount.findFirst({ where: { id: targetId, userId, projectId: current.projectId } });
+    if (!target) throw new ApiError(404, "Akun sumber tidak ditemukan.");
     const next = await tx.accountTransaction.findFirst({
-      where: { ...scope, mt5DealId: dealId, amount: old.amount, currency: old.currency,
-        withdrawal: { userId, accountId: current.accountId, status: "COMPLETED", receivedAmount: null } },
+      where: { ...scope, accountId: target.id, mt5DealId: dealId, amount: usdToTradingAmount(current.amountUSD, target.currency).neg(), currency: target.currency,
+        withdrawal: { userId, accountId: target.id, status: "COMPLETED", receivedAmount: null } },
       select: { id: true, occurredAt: true, withdrawalId: true, withdrawal: { select: { completedAt: true } } },
     });
     if (!next?.withdrawalId) throw new ApiError(409, "Debit MT5 pengganti tidak cocok atau sudah memiliki penerimaan.");
@@ -439,9 +446,12 @@ export async function relinkWithdrawalReceipt(userId: string, id: string, dealId
     await tx.auditLog.create({ data: {
       userId, action: "match-mt5-withdrawal", entity: "Withdrawal", entityId: id,
       before: { ledgerId: old.id, placeholderId: placeholder.id },
-      after: { ledgerId: next.id, placeholderId: next.withdrawalId },
+      after: { ledgerId: next.id, placeholderId: next.withdrawalId, allowAccountCorrection: binding.allowAccountCorrection === true },
     } });
-    return tx.withdrawal.update({ where: { id, userId }, data: { completedAt: next.withdrawal?.completedAt ?? next.occurredAt } });
+    return tx.withdrawal.update({ where: { id, userId }, data: {
+      accountId: target.id, completedAt: next.withdrawal?.completedAt ?? next.occurredAt,
+      updatedAt: new Date(Math.max(Date.now(), current.updatedAt.getTime() + 1)),
+    } });
   });
 }
 

@@ -7,9 +7,14 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   try {
     const user = await requireUser();
     const { id } = await params;
-    const dealId = new URL(req.url).searchParams.get("dealId");
-    if (!dealId || !/^[1-9]\d{0,19}$/.test(dealId)) throw new ApiError(400, "Nomor deal MT5 tidak valid.");
-    await relinkWithdrawalReceipt(user.id, id, dealId);
+    const { searchParams } = new URL(req.url);
+    const dealId = searchParams.get("dealId");
+    const expected = new Date(searchParams.get("expected") ?? "");
+    const accountId = searchParams.get("accountId") || undefined;
+    if (!dealId || !/^[1-9]\d{0,19}$/.test(dealId) || !Number.isFinite(expected.getTime()) || (accountId && !/^[a-z0-9]{1,64}$/i.test(accountId))) {
+      throw new ApiError(400, "Pilihan koreksi MT5 tidak valid.");
+    }
+    await relinkWithdrawalReceipt(user.id, id, dealId, expected, accountId);
     return ok(null);
   } catch (e) {
     return handleRouteError(e);

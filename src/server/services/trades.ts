@@ -324,7 +324,7 @@ export async function recordTradeExecution(
   });
   if (!trade) throw new ApiError(404, "Transaksi tidak ditemukan");
   if (trade.status === "CANCELLED") throw new ApiError(400, "Transaksi sudah dibatalkan");
-  if (trade.status === "CLOSED") throw new ApiError(400, "Transaksi sudah ditutup");
+  if (trade.status === "CLOSED") throw new ApiError(409, "Transaksi sudah ditutup");
 
   if (input.externalId) {
     const dup = await tx.tradeExecution.findUnique({ where: { userId_externalId: { userId, externalId: input.externalId } } });

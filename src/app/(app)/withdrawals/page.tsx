@@ -12,7 +12,7 @@ export default async function WithdrawalsPage() {
     getRecommendation(user.id),
     listWithdrawals(user.id),
   ]);
-  const completionAccounts = history.some((w) => !w.accountId && (w.status === "REQUESTED" || w.status === "RECOMMENDED"))
+  const completionAccounts = history.some((w) => w.canRelinkReceipt || (!w.accountId && (w.status === "REQUESTED" || w.status === "RECOMMENDED")))
     ? (await listAccounts(user.id)).map(({ id, name }) => ({ id, name })) : [];
   const accounts = bundle.recommendation.recommended.gt(0)
     ? await listWithdrawalSourceAccounts(user.id, bundle.projectId)
@@ -56,7 +56,9 @@ export default async function WithdrawalsPage() {
           mt5DealId: w.mt5DealId,
           canMatchMt5Debit: w.canMatchMt5Debit,
           canRelinkReceipt: w.canRelinkReceipt,
+          canCorrectAccount: w.canCorrectAccount,
           createdAt: w.createdAt.toISOString(),
+          updatedAt: w.updatedAt.toISOString(),
           completedAt: w.completedAt?.toISOString() ?? null,
         }))}
       />

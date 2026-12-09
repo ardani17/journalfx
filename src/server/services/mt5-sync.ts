@@ -25,10 +25,21 @@ export async function mt5SyncStatus(userId: string): Promise<SyncStatus> {
   });
   if (!last) return { lastSyncAt: null, lastSyncResult: null, stale: true, staleHours: null };
   const hours = (Date.now() - last.createdAt.getTime()) / 3_600_000;
+  const details = last.after as { summary?: string; pendingDealIds?: string[] } | null;
+  let pending = last.action === "mt5-sync-pending";
+  let summary = details?.summary ?? null;
+  if (pending && last.entityId && details?.pendingDealIds?.length) {
+    const count = await prisma.accountTransaction.count({
+      where: { userId, accountId: last.entityId, mt5DealId: { in: details.pendingDealIds } },
+    });
+    const remaining = details.pendingDealIds.length - count;
+    pending = remaining > 0;
+    summary = summary?.replace(/\d+ perlu konfirmasi pada permintaan ini/, `${remaining} masih perlu konfirmasi`) ?? null;
+  }
   return {
     lastSyncAt: last.createdAt,
-    lastSyncResult: (last.after as { summary?: string } | null)?.summary ?? null,
-    stale: last.action === "mt5-sync-pending" || hours > SYNC_STALE_AFTER_HOURS,
+    lastSyncResult: summary,
+    stale: pending || hours > SYNC_STALE_AFTER_HOURS,
     staleHours: Math.round(hours),
   };
 }
@@ -52,7 +63,7 @@ export async function mt5Sync(
       action: decisions ? "mt5-confirm-cashflows" : pendingCashflows.length ? "mt5-sync-pending" : "mt5-sync",
       entity: "TradingAccount",
       entityId: accountId,
-      after: { summary, ...counts, pendingCashflows: pendingCashflows.length },
+      after: { summary, ...counts, pendingCashflows: pendingCashflows.length, pendingDealIds: pendingCashflows.map(({ dealId }) => dealId) },
     },
   });
   if (newEntries > 0) {

@@ -9,7 +9,6 @@ WHERE i."ownerId" IS NULL
   AND EXISTS (
     SELECT 1 FROM "TradeExecution" AS e
     WHERE e."tradeId" = t.id AND e.kind IN ('CLOSE', 'PARTIAL_CLOSE') AND e."realizedPnl" IS NOT NULL
-      AND e."createdAt" < TIMESTAMP '2026-12-08 23:59:59.999'
       AND NOT EXISTS (
         SELECT 1 FROM "AuditLog" AS a
         WHERE a."userId" = t."userId" AND a.entity = 'TradeExecution' AND a."entityId" = e.id
