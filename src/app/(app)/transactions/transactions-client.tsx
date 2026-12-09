@@ -29,6 +29,8 @@ interface Row {
   occurredAt: string;
   note: string | null;
   mt5DealId: string | null;
+  mt5ReconciledAt: string | null;
+  canUnlink: boolean;
   canReverse: boolean;
 }
 
@@ -45,12 +47,14 @@ export function TransactionsClient({
   accounts,
   rows,
   total,
+  offset,
   activeType,
   activeAccountId,
 }: {
   accounts: { id: string; name: string; currency: string }[];
   rows: Row[];
   total: number;
+  offset: number;
   activeType: string;
   activeAccountId: string;
 }) {
@@ -121,10 +125,28 @@ export function TransactionsClient({
     }
   }
 
+  async function unlink(row: Row) {
+    if (!row.mt5DealId || !row.mt5ReconciledAt || !window.confirm(`Lepas tautan deal ${row.mt5DealId}? Saldo dan penerimaan IDR tidak berubah.`)) return;
+    setError(null);
+    setLoading(true);
+    try {
+      const params = new URLSearchParams({ dealId: row.mt5DealId, expected: row.mt5ReconciledAt });
+      const res = await fetch(`/api/transactions/${row.id}/mt5-link?${params}`, { method: "DELETE" });
+      const body = await res.json();
+      if (!res.ok || !body.ok) { setError(body.error ?? "Gagal melepas tautan MT5."); return; }
+      router.refresh();
+    } catch {
+      setError("Tidak dapat menghubungi server");
+    } finally {
+      setLoading(false);
+    }
+  }
+
   function setParam(key: string, value: string) {
     const url = new URL(window.location.href);
     if (value) url.searchParams.set(key, value);
     else url.searchParams.delete(key);
+    if (key !== "offset") url.searchParams.delete("offset");
     router.push(url.pathname + "?" + url.searchParams.toString());
   }
 
@@ -163,6 +185,7 @@ export function TransactionsClient({
         </Button>
       </div>
 
+      {error && !createOpen && !reverseId && <p className="text-xs text-loss" role="alert">{error}</p>}
       <TableWrap>
         <Table>
           <TransactionTableHeader second="Akun" third="Tipe" note="Catatan" />
@@ -193,9 +216,11 @@ export function TransactionsClient({
                     {fmtTradingMoney(r.amount, r.currency)}
                   </TD>
                   <TD className="max-w-64 truncate text-xs text-muted">
-                    {r.mt5DealId ? "MT5 · " + (r.note ?? r.mt5DealId) : r.note ?? "—"}
+                    {r.mt5DealId ? `MT5 #${r.mt5DealId}${r.note ? ` · ${r.note}` : ""}` : r.note ?? "—"}
+                    <details><summary>ID ledger</summary><code className="select-all">{r.id}</code></details>
                   </TD>
                   <TD className="text-right">
+                    {r.canUnlink && <Button variant="ghost" size="sm" disabled={loading} onClick={() => void unlink(r)}>Lepas tautan MT5</Button>}
                     {r.canReverse ? (
                       <Button
                         variant="ghost"
@@ -213,6 +238,10 @@ export function TransactionsClient({
           </TBody>
         </Table>
       </TableWrap>
+      {(offset > 0 || total > 100) && <nav aria-label="Halaman transaksi ledger" className="flex justify-end gap-2">
+        <Button variant="secondary" size="sm" disabled={!offset} onClick={() => setParam("offset", String(Math.max(0, offset - 100)))}>Sebelumnya</Button>
+        <Button variant="secondary" size="sm" disabled={offset + 100 >= total} onClick={() => setParam("offset", String(offset + 100))}>Berikutnya</Button>
+      </nav>}
 
       {/* Create dialog */}
       <Dialog open={createOpen} onClose={() => setCreateOpen(false)} title="Catat Transaksi Manual">

@@ -198,7 +198,9 @@ for (const viewport of [
         await goal.getByRole("button", { name: "Ekspor semua trade ke CSV" }).click();
         const download = await downloadEvent;
         expect(download.suggestedFilename()).toBe("simulasi-compounding-usd.csv");
-        const csv = await readFile(await download.path(), "utf8");
+        const csvPath = testInfo.outputPath("simulasi-compounding-usd.csv");
+        await download.saveAs(csvPath);
+        const csv = await readFile(csvPath, "utf8");
         expect(csv).toContain("Akumulasi WD");
         expect(csv).toMatch(/\r\n2,1,1,WIN,.*?,USD/);
 
@@ -241,7 +243,9 @@ for (const viewport of [
         await expect(table.getByRole("cell", { name: "SL+", exact: true })).toHaveCount(2);
         const plusDownloadEvent = page.waitForEvent("download");
         await exportCsv.click();
-        expect(await readFile(await (await plusDownloadEvent).path(), "utf8")).toMatch(/\r\n1,1,1,SL\+,.*?,USD/);
+        const plusCsvPath = testInfo.outputPath("simulasi-sl-plus.csv");
+        await (await plusDownloadEvent).saveAs(plusCsvPath);
+        expect(await readFile(plusCsvPath, "utf8")).toMatch(/\r\n1,1,1,SL\+,.*?,USD/);
         await slPlus.uncheck();
         await expect(filters.getByRole("button", { name: "Semua", exact: true })).toHaveAttribute("aria-pressed", "true");
         await expect(table.getByRole("cell", { name: "SL", exact: true })).toHaveCount(2);

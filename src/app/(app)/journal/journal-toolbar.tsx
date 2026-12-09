@@ -60,7 +60,7 @@ function DateRangeForm({ active, pageSize, dateError }: Pick<Props, "active" | "
 export function JournalToolbar({ accounts, strategies, active, pageSize, dateError }: Props) {
   const router = useRouter();
   const [importOpen, setImportOpen] = useState(false);
-  const { error, report, loading, reset, submit } = useMt5Import("/api/trades/import", "Impor gagal.");
+  const { error, report, loading, reset, submit, updateCorrection, confirming } = useMt5Import("/api/trades/import", "Impor gagal.");
   const importAccounts = accounts.filter((account) => account.isActive);
 
   function setFilter(key: keyof JournalFilters, value: string) {
@@ -148,7 +148,7 @@ export function JournalToolbar({ accounts, strategies, active, pageSize, dateErr
       </div>
 
       <Dialog open={importOpen} onClose={() => setImportOpen(false)} dismissible={!loading} title="Impor Riwayat MT5">
-        <form onSubmit={submit} className="space-y-3">
+        <form onSubmit={submit} onChange={updateCorrection} className="space-y-3">
           <p className="text-xs leading-relaxed text-muted">
             Unggah laporan riwayat transaksi MT5 (.xlsx) untuk mencatat posisi, setoran, dan penarikan. Entri yang sudah diimpor ke akun tujuan akan dilewati.
           </p>
@@ -168,7 +168,7 @@ export function JournalToolbar({ accounts, strategies, active, pageSize, dateErr
           <div className="flex justify-end gap-2 pt-1">
             <Button type="button" variant="secondary" onClick={() => setImportOpen(false)} disabled={loading}>Tutup</Button>
             <Button type="submit" disabled={loading || importAccounts.length === 0}>
-              {loading ? "Mengimpor…" : report?.pendingCashflows.length ? "Konfirmasi pilihan" : "Impor"}
+              {loading ? "Mengimpor…" : confirming ? "Konfirmasi pilihan" : "Impor"}
             </Button>
           </div>
         </form>

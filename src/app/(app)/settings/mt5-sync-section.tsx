@@ -15,7 +15,7 @@ export function Mt5SyncSection({
   accounts: { id: string; name: string; currency: string }[];
   status: { lastSyncAt: string | null; lastSyncResult: string | null; stale: boolean; staleHours: number | null };
 }) {
-  const { error, report, loading, reset, submit } = useMt5Import("/api/integrations/mt5/sync", "Sinkronisasi gagal.");
+  const { error, report, loading, reset, submit, updateCorrection, confirming } = useMt5Import("/api/integrations/mt5/sync", "Sinkronisasi gagal.");
 
   return (
     <Card>
@@ -25,7 +25,7 @@ export function Mt5SyncSection({
           {status.stale ? (
             <Badge tone="warn">{status.lastSyncAt ? `Data ${status.staleHours} jam lalu` : "Belum disinkronkan"}</Badge>
           ) : (
-            <Badge tone="success">Segar</Badge>
+            <Badge tone="success">Unggahan terakhir selesai</Badge>
           )}
         </CardTitle>
       </CardHeader>
@@ -39,7 +39,7 @@ export function Mt5SyncSection({
             {status.lastSyncResult ? ` — ${status.lastSyncResult}` : ""}
           </p>
         ) : null}
-        <form onSubmit={submit} className="flex flex-wrap items-end gap-3">
+        <form onSubmit={submit} onChange={updateCorrection} className="flex flex-wrap items-end gap-3">
           <Field label="Akun" htmlFor="m5-account" className="min-w-40">
             <Select id="m5-account" name="accountId" defaultValue={accounts[0]?.id ?? ""} required onChange={reset} disabled={loading}>
               {accounts.length === 0 && <option value="">Belum ada akun trading aktif</option>}
@@ -62,7 +62,7 @@ export function Mt5SyncSection({
           </Field>
           <Button type="submit" disabled={loading || accounts.length === 0}>
             <Upload className="h-4 w-4" aria-hidden />
-            {loading ? "Menyinkronkan…" : report?.pendingCashflows.length ? "Konfirmasi pilihan" : "Sinkronkan"}
+            {loading ? "Menyinkronkan…" : confirming ? "Konfirmasi pilihan" : "Sinkronkan"}
           </Button>
           <div className="w-full space-y-2">
             {error ? <p className="text-xs text-loss" role="alert">{error}</p> : null}

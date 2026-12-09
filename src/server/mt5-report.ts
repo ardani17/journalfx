@@ -7,6 +7,30 @@ const POSITION_HEADERS = ["time", "position", "symbol", "type", "volume", "price
 const DEAL_HEADERS = ["time", "deal", "symbol", "type", "direction", "volume", "price", "order", "commission", "fee", "swap", "profit", "balance", "comment"];
 const SECTIONS = new Set(["positions", "orders", "deals", "open positions", "working orders", "results", "summary"]);
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+const MAX_REPORT_ROWS = 5_000;
+const MAX_CASHFLOW_ROWS = 250;
+export const MAX_CASHFLOW_COMMENT_CHARS = 300;
+const IMPORT_TIMEOUT_MS = 55_000;
+export const mt5RequestSignal = (req: Request) => AbortSignal.any([req.signal, AbortSignal.timeout(IMPORT_TIMEOUT_MS)]);
+// ponytail: one app process in the supplied deployment; use shared admission before running replicas.
+const globalForMt5 = globalThis as typeof globalThis & { mt5UploadingUsers?: Set<string> };
+const uploadingUsers = globalForMt5.mt5UploadingUsers ??= new Set<string>();
+
+export async function withMt5Upload<T>(userId: string, run: () => Promise<T>) {
+  if (uploadingUsers.size >= 4 || uploadingUsers.has(userId)) {
+    throw new ApiError(429, "Unggahan MT5 sedang sibuk. Coba lagi sebentar.");
+  }
+  uploadingUsers.add(userId);
+  try {
+    return await run();
+  } finally {
+    uploadingUsers.delete(userId);
+  }
+}
+
+export function checkMt5Cancellation(signal?: AbortSignal) {
+  if (signal?.aborted) throw new ApiError(408, "Unggahan MT5 terhenti. Laporan dapat diunggah ulang.");
+}
 
 interface Mt5Position {
   rowNumber: number;
@@ -136,9 +160,12 @@ function parseDealFee(row: WorkbookRow, date1904: boolean): (Omit<Mt5Cashflow, "
   const dealId = brokerTicket(row.cells.get("B"));
   const occurredAt = reportTime(row.cells.get("A") ?? "", date1904);
   if (!dealId || !occurredAt) throw new Error("Nomor deal atau waktu fee tidak valid");
+  const rawSymbol = row.cells.get("C");
+  const symbol = rawSymbol ? instrumentSymbolSchema.safeParse(rawSymbol) : null;
+  if (symbol && !symbol.success) throw new Error("Simbol fee tidak valid");
   return {
     rowNumber: row.number, dealId, type: "FEE", amount, occurredAt,
-    symbol: row.cells.get("C")?.toUpperCase() ?? "", comment: "Fee deal " + dealId,
+    symbol: symbol?.data ?? "", comment: "Fee deal " + dealId,
   };
 }
 
@@ -151,12 +178,15 @@ function reportSection(rows: WorkbookRow[], name: string, headers: string[]) {
   return { marker, headerRow: header?.number ?? rows[marker]!.number, rows: valid ? data : null };
 }
 
-export async function parseMt5Report(bytes: Buffer) {
+export async function parseMt5Report(bytes: Buffer, signal?: AbortSignal) {
+  checkMt5Cancellation(signal);
   try {
-    for await (const { rows, date1904 } of readWorkbookSheets(bytes)) {
+    for await (const { rows, date1904 } of readWorkbookSheets(bytes, signal)) {
+      checkMt5Cancellation(signal);
       const positionSection = reportSection(rows, "positions", POSITION_HEADERS);
       const dealSection = reportSection(rows, "deals", DEAL_HEADERS);
       if (!positionSection?.rows && !dealSection?.rows) continue;
+      if (rows.length > MAX_REPORT_ROWS) throw new ApiError(400, "Laporan MT5 maksimal 5.000 baris. Ekspor rentang yang lebih pendek.");
 
       const firstSection = Math.min(positionSection?.marker ?? rows.length, dealSection?.marker ?? rows.length);
       const account = rows.slice(0, firstSection).find((row) => normalize(row.cells.get("A")) === "account:");
@@ -190,16 +220,18 @@ export async function parseMt5Report(bytes: Buffer) {
           errors.push("Baris " + row.number + " · " + (error instanceof Error ? error.message : "Arus kas tidak valid"));
         }
       }
+      if (cashflows.length > MAX_CASHFLOW_ROWS) throw new ApiError(400, "Maksimal 250 setoran atau penarikan per laporan. Ekspor rentang yang lebih pendek.");
       return { currency, positions, cashflows, fees, errors };
     }
   } catch (error) {
     if (error instanceof ApiError) throw error;
+    checkMt5Cancellation(signal);
     throw new ApiError(400, "File XLSX tidak bisa dibaca");
   }
   throw new ApiError(400, "Bagian Positions atau Deals pada laporan Trade History MT5 tidak ditemukan");
 }
 
-export type CashflowDecision = { dealId: string; ledgerId: string | null };
+export type CashflowDecision = { dealId: string; ledgerId: string | null; feeToken?: string; included?: true };
 
 function readCashflowDecisions(form: FormData): CashflowDecision[] | undefined {
   if (!form.has("cashflowDecisions")) return undefined;
@@ -212,7 +244,7 @@ function readCashflowDecisions(form: FormData): CashflowDecision[] | undefined {
   } catch {
     throw invalid();
   }
-  if (!Array.isArray(parsed) || !parsed.length) throw invalid();
+  if (!Array.isArray(parsed) || !parsed.length || parsed.length > MAX_CASHFLOW_ROWS) throw invalid();
   const decisions: CashflowDecision[] = [];
   const seen = new Set<string>();
   for (const row of parsed) {
@@ -220,14 +252,18 @@ function readCashflowDecisions(form: FormData): CashflowDecision[] | undefined {
         (row.ledgerId !== null && (typeof row.ledgerId !== "string" || !/^[a-z0-9]{1,64}$/i.test(row.ledgerId)))) {
       throw invalid();
     }
+    if ((row.included !== undefined && row.included !== true) ||
+        (row.feeToken !== undefined && (typeof row.feeToken !== "string" || !/^[a-f0-9]{64}$/.test(row.feeToken)))) throw invalid();
     seen.add(row.dealId);
-    decisions.push({ dealId: row.dealId, ledgerId: row.ledgerId });
+    decisions.push({ dealId: row.dealId, ledgerId: row.ledgerId,
+      ...(row.feeToken ? { feeToken: row.feeToken } : {}), ...(row.included ? { included: true } : {}) });
   }
   return decisions;
 }
 
-export async function readMt5Upload(req: Request) {
-  const form = await parseUploadForm(req);
+export async function readMt5Upload(req: Request, signal = mt5RequestSignal(req)) {
+  checkMt5Cancellation(signal);
+  const form = await parseUploadForm(req, signal);
   const file = form.get("file");
   const accountId = form.get("accountId");
   if (typeof accountId !== "string" || !accountId.trim()) throw new ApiError(400, "Pilih akun tujuan");

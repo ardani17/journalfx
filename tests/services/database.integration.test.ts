@@ -4,13 +4,14 @@ import { existsSync, readFileSync } from "node:fs";
 import { prisma } from "@/server/db";
 import { createTrade, addExecution, cancelTrade, getTrade, listTrades, registerTradeInstrument } from "@/server/services/trades";
 import { registerInstrumentSchema } from "@/lib/validation/trades";
-import { balanceSeries, computeBalance, createManualTransaction, reverseTransaction, weeklySummary } from "@/server/services/ledger";
+import { balanceSeries, computeBalance, createManualTransaction, reverseTransaction, unlinkMt5Cashflow, weeklySummary } from "@/server/services/ledger";
 import { dailyPnl, coreMetrics } from "@/server/services/analytics";
 import { allocateProfit, budgetOverview, payDebt } from "@/server/services/finance";
-import { cancelWithdrawal, completeWithdrawal, getRecommendation, listWithdrawalSourceAccounts, listWithdrawals, requestWithdrawal } from "@/server/services/withdrawals";
+import { cancelWithdrawal, completeWithdrawal, getRecommendation, listWithdrawalSourceAccounts, listWithdrawals, relinkWithdrawalReceipt, requestWithdrawal } from "@/server/services/withdrawals";
 import { closeReview, collectFacts, correctReview, getOrCreateReview, refreshNotifications, saveReviewFields } from "@/server/services/reviews";
 import { reviewPeriodForDate } from "@/lib/review-period";
 import { importStatement } from "@/server/services/imports";
+import { parseMt5Report } from "@/server/mt5-report";
 import { mt5Sync, mt5SyncStatus } from "@/server/services/mt5-sync";
 import { findOrCreateGoogleUser } from "@/server/services/users";
 import { readAttachment, uploadAttachment } from "@/server/services/attachments";
@@ -149,6 +150,8 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("PostgreSQL financial integrat
       { ...rowData, type: "REALIZED_PNL", amount: 50, userId: other.userId, accountId: other.accountId, sourceTradeId: foreign.id },
     ] });
 
+    const metrics = await coreMetrics(owner.userId, { from: window.start, to: window.end });
+    expect(metrics.expectancy?.toString()).toBe("4.75");
     const facts = await collectFacts(owner.userId, window, { includeDailyTrades: true });
     expect(facts.tradesCount).toBe(2);
     expect(facts.netPnl.toString()).toBe("10");
@@ -429,10 +432,18 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("PostgreSQL financial integrat
     await expect(importStatement(f.userId, cent.id, bytes, undefined, [{ dealId: "920003", ledgerId: null }]))
       .resolves.toMatchObject({ cashflowDuplicates: 0, withdrawalsImported: 0, skipped: 1, errors: [expect.stringContaining("pilihan lain")] });
     await expect(reverseTransaction(f.userId, debit.id, "Tidak boleh dibalik")).rejects.toMatchObject({ status: 400 });
-    expect((await mt5Sync(f.userId, cent.id, bytes)).pendingCashflows.map(({ dealId }) => dealId)).toEqual(["920001"]);
+    const other = await fixture();
+    await expect(unlinkMt5Cashflow(other.userId, debit.id, "920003")).rejects.toMatchObject({ status: 404 });
+    await expect(unlinkMt5Cashflow(f.userId, debit.id, "920001")).rejects.toMatchObject({ status: 404 });
+    await expect(unlinkMt5Cashflow(f.userId, debit.id, "920003")).resolves.toMatchObject({ mt5DealId: null, mt5ReconciledAt: null, withdrawalId: wd.id });
+    expect(await prisma.financialTransaction.count({ where: { withdrawalId: wd.id, amount: 180_000 } })).toBe(1);
+    expect((await computeBalance(f.userId)).balance.toString()).toBe("20");
+    expect((await mt5Sync(f.userId, cent.id, bytes)).pendingCashflows.map(({ dealId }) => dealId)).toEqual(["920001", "920003"]);
+    await expect(importStatement(f.userId, cent.id, bytes, undefined, decision)).resolves.toMatchObject({ cashflowsLinked: 1 });
     await expect(importStatement(f.userId, cent.id, bytes, undefined, [{ dealId: "920001", ledgerId: depos.id }]))
       .resolves.toMatchObject({ cashflowsLinked: 1, pendingCashflows: [] });
     await reverseTransaction(f.userId, depos.id, "Koreksi setoran");
+    await expect(unlinkMt5Cashflow(f.userId, depos.id, "920001")).rejects.toMatchObject({ status: 404 });
     await expect(importStatement(f.userId, cent.id, bytes)).resolves.toMatchObject({ cashflowDuplicates: 2, pendingCashflows: [] });
   });
 
@@ -454,12 +465,19 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("PostgreSQL financial integrat
     expect(await prisma.accountTransaction.count({ where: { accountId: cent.id, mt5DealId: null } })).toBe(3);
     const first = await importStatement(f.userId, cent.id, bytes);
     expect(first).toMatchObject({ depositsImported: 0, withdrawalsImported: 0 });
+    await mt5Sync(f.userId, cent.id, bytes);
+    const lastFullSync = await mt5SyncStatus(f.userId);
+    expect(lastFullSync).toMatchObject({ lastSyncAt: expect.any(Date), stale: true });
     await expect(mt5Sync(f.userId, cent.id, bytes, undefined, [{ dealId: "920003", ledgerId: debit.id }]))
       .resolves.toMatchObject({ cashflowsLinked: 1 });
-    expect(await mt5SyncStatus(f.userId)).toMatchObject({ lastSyncAt: null, stale: true });
+    expect(await mt5SyncStatus(f.userId)).toMatchObject({ lastSyncAt: lastFullSync.lastSyncAt, stale: true, lastSyncResult: expect.stringContaining("1 masih perlu konfirmasi") });
     const linked = await prisma.accountTransaction.findUniqueOrThrow({ where: { id: debit.id }, include: { withdrawal: true } });
     expect(linked.withdrawal).toMatchObject({ status: "COMPLETED", receivedAmount: null });
     expect(linked.withdrawal?.amountUSD.toString()).toBe("10");
+    await expect(unlinkMt5Cashflow(f.userId, debit.id, "920003")).resolves.toMatchObject({ withdrawalId: linked.withdrawalId });
+    expect(await prisma.withdrawal.findUnique({ where: { id: linked.withdrawalId! } })).toMatchObject({ status: "COMPLETED", completedAt: linked.occurredAt });
+    await expect(importStatement(f.userId, cent.id, bytes, undefined, [{ dealId: "920003", ledgerId: debit.id }]))
+      .resolves.toMatchObject({ cashflowsLinked: 1 });
     expect(first.pendingCashflows[0]?.candidates.map(({ id }) => id).sort()).toEqual([a.id, b.id].sort());
     await reverseTransaction(f.userId, a.id, "Koreksi setoran");
     for (const ledgerId of [foreignRow.id, a.id]) {
@@ -473,11 +491,118 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("PostgreSQL financial integrat
     });
     await expect(importStatement(f.userId, cent.id, bytes, undefined, [{ dealId: "920001", ledgerId: null }]))
       .resolves.toMatchObject({ depositsImported: 1, pendingCashflows: [] });
+    expect(await mt5SyncStatus(f.userId)).toMatchObject({ lastSyncAt: lastFullSync.lastSyncAt, stale: false, lastSyncResult: expect.stringContaining("0 masih perlu konfirmasi") });
     await expect(mt5Sync(f.userId, cent.id, bytes)).resolves.toMatchObject({ cashflowDuplicates: 2 });
     expect((await computeBalance(f.userId, cent.id)).balance.toString()).toBe("3000");
     await reverseTransaction(f.userId, debit.id, "Koreksi penarikan tanpa penerimaan IDR");
     expect(await prisma.withdrawal.findUnique({ where: { id: linked.withdrawalId! } })).toMatchObject({ status: "CANCELLED" });
     expect((await computeBalance(f.userId, cent.id)).balance.toString()).toBe("4000");
+  });
+
+  it.each([false, true])("uses a confirmed MT5 debit when completing an outstanding withdrawal (manual debit: %s)", async (manual) => {
+    const f = await fixture();
+    const cent = await createAccount(f.userId, { name: "Cent", currency: "USC" });
+    const pending = await prisma.withdrawal.create({ data: {
+      userId: f.userId, projectId: f.projectId, accountId: manual ? cent.id : null, amountUSD: 10, status: "REQUESTED",
+    } });
+    const bytes = readFileSync(new URL("../fixtures/mt5-usc-cashflows.xlsx", import.meta.url));
+    const original = manual ? await createManualTransaction(f.userId, { accountId: cent.id, type: "WITHDRAWAL", amount: 1000 }) : null;
+    await importStatement(f.userId, cent.id, bytes);
+    if (original) {
+      const decision = [{ dealId: "920003", ledgerId: original.id }];
+      await importStatement(f.userId, cent.id, bytes, undefined, decision);
+      const expected = new Date("2099-01-01");
+      await prisma.accountTransaction.update({ where: { id: original.id }, data: { mt5ReconciledAt: expected } });
+      await unlinkMt5Cashflow(f.userId, original.id, "920003", expected);
+      await expect(completeWithdrawal(f.userId, pending.id, { fxRate: 18_000, receivedAmount: 180_000 }))
+        .rejects.toMatchObject({ status: 409 });
+      await importStatement(f.userId, cent.id, bytes, undefined, decision);
+      await expect(unlinkMt5Cashflow(f.userId, original.id, "920003", expected)).rejects.toMatchObject({ status: 409 });
+    }
+    const debit = await prisma.accountTransaction.findUniqueOrThrow({
+      where: { accountId_mt5DealId: { accountId: cent.id, mt5DealId: "920003" } },
+    });
+    const broker = await prisma.withdrawal.findUniqueOrThrow({ where: { id: debit.withdrawalId! } });
+    const receipt = { fxRate: 18_000, receivedAmount: 180_000 };
+    await expect(completeWithdrawal(f.userId, pending.id, { ...receipt, accountId: cent.id })).rejects.toMatchObject({ status: 409 });
+    const completed = await completeWithdrawal(f.userId, pending.id, { ...receipt, mt5DealId: debit.mt5DealId });
+    expect(completed).toMatchObject({ status: "COMPLETED", completedAt: broker.completedAt });
+    expect(await prisma.accountTransaction.count({ where: { accountId: cent.id, type: "WITHDRAWAL", withdrawalId: pending.id } })).toBe(1);
+    expect((await computeBalance(f.userId, cent.id)).balance.toString()).toBe("1000");
+    const replacementAccountId = manual ? cent.id : f.accountId;
+    const replacement = await prisma.withdrawal.create({ data: {
+      userId: f.userId, projectId: f.projectId, accountId: replacementAccountId, amountUSD: 10, status: "COMPLETED", completedAt: new Date("2026-11-08"),
+    } });
+    await prisma.accountTransaction.create({ data: {
+      userId: f.userId, accountId: replacementAccountId, type: "WITHDRAWAL", amount: manual ? -1000 : -10, currency: manual ? "USC" : "USD",
+      occurredAt: replacement.completedAt!, withdrawalId: replacement.id, mt5DealId: "920004",
+    } });
+    const corrected = await relinkWithdrawalReceipt(f.userId, pending.id, "920004", completed.updatedAt, replacementAccountId);
+    expect(corrected).toMatchObject({ accountId: replacementAccountId, completedAt: replacement.completedAt, receivedAmount: expect.anything() });
+    await expect(relinkWithdrawalReceipt(f.userId, pending.id, "920003", completed.updatedAt)).rejects.toMatchObject({ status: 409 });
+    expect((await computeBalance(f.userId, cent.id)).balance.toString()).toBe(manual ? "0" : "1000");
+    expect(await prisma.accountTransaction.findUnique({ where: { id: debit.id } })).toMatchObject({ withdrawalId: broker.id });
+    expect(await prisma.withdrawal.findUnique({ where: { id: broker.id } })).toMatchObject({ status: "COMPLETED" });
+    await expect(relinkWithdrawalReceipt(f.userId, pending.id, "920003", corrected.updatedAt, cent.id))
+      .resolves.toMatchObject({ accountId: cent.id, completedAt: broker.completedAt });
+    expect((await computeBalance(f.userId, cent.id)).balance.toString()).toBe(manual ? "0" : "1000");
+    expect(await prisma.financialTransaction.count({ where: { withdrawalId: pending.id, amount: 180_000 } })).toBe(1);
+  });
+
+  it.each([false, true])("resolves an ambiguous split-export fee once (previously included: %s)", async (included) => {
+    const f = await fixture();
+    const bytes = readFileSync(new URL("../fixtures/mt5-cashflows.xlsx", import.meta.url));
+    const { fees } = await parseMt5Report(bytes);
+    const legacyInstrument = await prisma.instrument.create({ data: {
+      ownerId: f.userId, symbol: fees[0]?.symbol || symbol, name: "Legacy fixture", category: "metal",
+    } });
+    const legacy = await prisma.trade.create({ data: {
+      userId: f.userId, accountId: f.accountId, instrumentId: legacyInstrument.id, ticket: "9001", direction: "LONG", status: "CLOSED",
+      lot: 1, entryPrice: 100, entryAt: new Date("2026-11-02"), exitAt: new Date("2026-11-04"), fees: 1.25,
+    } });
+    await prisma.tradeExecution.create({ data: {
+      userId: f.userId, tradeId: legacy.id, kind: "CLOSE", quantity: 1, price: 110, realizedPnl: 8.75,
+      executedAt: legacy.exitAt!, externalId: `import:${f.accountId}:${legacy.ticket}`,
+    } });
+    const preview = await mt5Sync(f.userId, f.accountId, bytes);
+    expect(preview).toMatchObject({ feesImported: 0, pendingCashflows: [{ dealId: fees[0]!.dealId, type: "FEE" }] });
+    const choice = { dealId: fees[0]!.dealId, ledgerId: null, feeToken: preview.pendingCashflows[0]!.feeToken };
+    const decision = [{ ...choice, ...(included ? { included: true as const } : {}) }];
+    const differentAccount = await createAccount(f.userId, { name: "Another fee account" });
+    await expect(importStatement(f.userId, differentAccount.id, bytes, undefined, decision)).rejects.toMatchObject({ status: 400 });
+    await expect(importStatement(f.userId, f.accountId, bytes, undefined, [{ ...choice, feeToken: undefined }])).rejects.toMatchObject({ status: 400 });
+    await expect(importStatement(f.userId, f.accountId, bytes, undefined, decision))
+      .resolves.toMatchObject({ feesImported: included ? 0 : 1, pendingCashflows: [] });
+    await expect(importStatement(f.userId, f.accountId, bytes, undefined, decision))
+      .resolves.toMatchObject({ feesImported: 0, feeDuplicates: included ? 0 : 1 });
+    expect(await mt5SyncStatus(f.userId)).toMatchObject({ stale: false });
+    await expect(importStatement(f.userId, f.accountId, bytes)).resolves.toMatchObject({ feesImported: 0, feeDuplicates: included ? 0 : 1, pendingCashflows: [] });
+    expect(await prisma.accountTransaction.count({ where: { accountId: f.accountId, type: "FEE" } })).toBe(included ? 0 : 1);
+    if (included) {
+      await expect(importStatement(f.userId, f.accountId, bytes, undefined, [choice])).resolves.toMatchObject({ feesImported: 0, skipped: 1 });
+      const markerId = `mt5-included:${f.accountId}:${choice.dealId}`;
+      const marker = await prisma.auditLog.findUniqueOrThrow({ where: { id: markerId } });
+      await prisma.auditLog.update({ where: { id: markerId }, data: { after: { dealId: choice.dealId, amount: "-2", currency: "USD" } } });
+      const again = await importStatement(f.userId, f.accountId, bytes);
+      expect(again.pendingCashflows).toMatchObject([{ dealId: choice.dealId, type: "FEE", conflict: expect.stringContaining("berbeda") }]);
+      const correction = [{ ...choice, feeToken: again.pendingCashflows[0]!.feeToken }];
+      const reviewed = await importStatement(f.userId, f.accountId, bytes, undefined, [{ ...correction[0]!, included: true }]);
+      expect(reviewed).toMatchObject({ feesImported: 0, pendingCashflows: [] });
+      expect(await prisma.auditLog.findUnique({ where: { id: markerId } })).toMatchObject({
+        after: { ...(marker.after as object), version: expect.any(String) },
+      });
+      await expect(importStatement(f.userId, f.accountId, bytes, undefined, correction)).rejects.toMatchObject({ status: 400 });
+      const post = [{ ...choice, feeToken: reviewed.includedFees[0]!.feeToken }];
+      await expect(importStatement(f.userId, f.accountId, bytes, undefined, post)).resolves.toMatchObject({ feesImported: 1 });
+      await expect(importStatement(f.userId, f.accountId, bytes, undefined, post)).resolves.toMatchObject({ feeDuplicates: 1, feesImported: 0 });
+    } else {
+      await prisma.accountTransaction.update({
+        where: { accountId_mt5DealId: { accountId: f.accountId, mt5DealId: choice.dealId } }, data: { amount: -2 },
+      });
+      await expect(importStatement(f.userId, f.accountId, bytes, undefined, decision)).resolves.toMatchObject({
+        feesImported: 0, feeDuplicates: 0, skipped: 1, errors: [expect.stringContaining("nominal")],
+      });
+    }
   });
 
   it("deduplicates concurrent imports and overlapping syncs while preserving the broker ledger", async () => {

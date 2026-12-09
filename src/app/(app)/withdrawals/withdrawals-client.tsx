@@ -19,6 +19,7 @@ import { withdrawalStatusLabel } from "@/lib/trading-labels";
 
 interface Props {
   accounts: { id: string; name: string; balanceUsd: string }[];
+  completionAccounts: { id: string; name: string }[];
   rec: {
     eligible: string;
     recommended: string;
@@ -37,10 +38,13 @@ interface Props {
   availableCash: string;
   latestFx: JisdorQuote | null;
   history: {
-    id: string; status: WithdrawalStatus; amountUSD: string; fxRate: string | null;
+    id: string; accountId: string | null; status: WithdrawalStatus; amountUSD: string; fxRate: string | null;
     receivedAmount: string | null; fees: string | null; note: string | null;
     mt5DealId: string | null;
-    createdAt: string; completedAt: string | null;
+    canMatchMt5Debit: boolean;
+    canRelinkReceipt: boolean;
+    canCorrectAccount: boolean;
+    createdAt: string; updatedAt: string; completedAt: string | null;
   }[];
 }
 
@@ -90,6 +94,10 @@ export function WithdrawalsClient(props: Props) {
   ];
   const amount = parseConversionAmount(amountUsd);
   const previewIdr = amount && amount.gt(0) ? formatFxEstimate(amount, "USD", props.latestFx) : null;
+  const completing = props.history.find((w) => w.id === completeId);
+  const brokerMatches = completing ? props.history.filter((w) => w.canMatchMt5Debit && w.status === "COMPLETED" &&
+    w.receivedAmount === null && (!completing.accountId || completing.accountId === w.accountId) &&
+    D(w.amountUSD).eq(completing.amountUSD)) : [];
 
   return (
     <>
@@ -194,6 +202,23 @@ export function WithdrawalsClient(props: Props) {
                           <XCircle className="h-3.5 w-3.5" aria-hidden />
                         </Button>
                       </span>
+                    ) : w.canRelinkReceipt ? (
+                      <Button variant="secondary" size="sm" disabled={loading} onClick={() => {
+                        const dealId = window.prompt("Masukkan nomor deal MT5 yang benar. Saldo dan penerimaan IDR tidak berubah.")?.trim();
+                        if (!dealId) return;
+                        const params = new URLSearchParams({ dealId, expected: w.updatedAt });
+                        if (w.canCorrectAccount) {
+                          const accounts = props.completionAccounts.map(({ name }, i) => `${i + 1}. ${name}`).join("\n");
+                          const answer = window.prompt(`Pilih nomor akun pengganti, atau kosongkan untuk akun saat ini:\n${accounts}`, "");
+                          if (answer === null) return;
+                          if (answer.trim()) {
+                            const account = props.completionAccounts[Number(answer) - 1];
+                            if (!account) { setError("Nomor akun tidak valid."); return; }
+                            params.set("accountId", account.id);
+                          }
+                        }
+                        void call(`/api/withdrawals/${w.id}/complete?${params}`, "PATCH");
+                      }}>Koreksi deal MT5</Button>
                     ) : null}
                   </TD>
                 </TR>
@@ -286,7 +311,12 @@ export function WithdrawalsClient(props: Props) {
         <MutationForm
           action={async (fd) => {
             if (!completeId) return;
+            const brokerMatch = fd.get("mt5DealId");
+            if (typeof brokerMatch === "string" && brokerMatch && brokerMatch !== "new" &&
+                !window.confirm(`Tautkan penerimaan IDR ke deal MT5 ${brokerMatch}? Pastikan ini transfer yang sama.`)) return;
             const done = await call(`/api/withdrawals/${completeId}/complete`, "POST", {
+              accountId: fd.get("accountId") || undefined,
+              mt5DealId: brokerMatch === "new" ? null : brokerMatch || undefined,
               fxRate: fd.get("fxRate"),
               receivedAmount: fd.get("receivedAmount"),
               fees: fd.get("fees") || undefined,
@@ -303,6 +333,19 @@ export function WithdrawalsClient(props: Props) {
             Catat kurs aktual, dana yang benar-benar diterima, dan biaya transfer. Snapshot kurs
             bersifat historis dan tidak dapat diubah.
           </p>
+          {completing && !completing.accountId && <Field label="Akun sumber" htmlFor="wc-account">
+            <Select id="wc-account" name="accountId" defaultValue="" key={completeId}>
+              <option value="">Tentukan dari deal jika hanya ada satu kecocokan</option>
+              {props.completionAccounts.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+            </Select>
+          </Field>}
+          <Field label="Nomor deal MT5" htmlFor="wc-mt5" hint="Masukkan nomor dari laporan untuk memakai debit yang sudah dicatat. Kosongkan untuk memeriksa kecocokan.">
+            <Input id="wc-mt5" name="mt5DealId" list="wc-mt5-matches" inputMode="numeric" pattern="[1-9][0-9]{0,19}|new" key={completeId} />
+            <datalist id="wc-mt5-matches">
+              {brokerMatches.map((w) => <option key={w.id} value={w.mt5DealId ?? ""} label={w.completedAt ? fmtDateID(w.completedAt, "d MMM yyyy") : undefined} />)}
+              <option value="new" label="Penarikan berbeda — catat debit baru" />
+            </datalist>
+          </Field>
           <Field label="Kurs USDIDR" htmlFor="wc-fx">
             <Input id="wc-fx" name="fxRate" type="number" min="1" step="0.0001" placeholder="15800" required />
           </Field>

@@ -2,14 +2,15 @@ import { z } from "zod";
 import { requireUser } from "@/server/auth";
 import { getAccount } from "@/server/services/accounts";
 import { byStrategy, coreMetrics } from "@/server/services/analytics";
-import { ApiError, handleRouteError, ok } from "@/lib/api";
+import { ApiError, handleRouteError, ok, privateNoStore } from "@/lib/api";
 
 const isoDate = z.iso.date().or(z.iso.datetime({ offset: true }));
 
 function dateBound(value: string | null, name: "from" | "to") {
   if (value === null) return undefined;
   const date = new Date(value);
-  if (!isoDate.safeParse(value).success || value.startsWith("0000") || !Number.isFinite(date.getTime())) {
+  if (!isoDate.safeParse(value).success || value.startsWith("0000") ||
+      !Number.isFinite(date.getTime()) || date.getUTCFullYear() < 1 || date.getUTCFullYear() > 9999) {
     throw new ApiError(400, `Tanggal ${name} harus berupa tanggal ISO atau waktu ISO dengan zona waktu.`);
   }
   return date;
@@ -28,7 +29,7 @@ export async function GET(req: Request) {
       coreMetrics(user.id, { accountId, from, to }),
       byStrategy(user.id),
     ]);
-    return ok({
+    return privateNoStore(ok({
       core,
       strategies,
       meta: {
@@ -51,8 +52,8 @@ export async function GET(req: Request) {
           includesSeparateLedgerFees: false,
         },
       },
-    });
+    }));
   } catch (e) {
-    return handleRouteError(e);
+    return privateNoStore(handleRouteError(e));
   }
 }

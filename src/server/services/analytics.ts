@@ -202,7 +202,7 @@ export async function coreMetrics(
     profitFactor: grossLoss.isZero() ? (grossWin.isZero() ? null : null) : Number(grossWin.div(grossLoss).toFixed(2)),
     avgWin: wins > 0 ? grossWin.div(wins) : null,
     avgLoss: losses > 0 ? grossLoss.div(losses) : null,
-    expectancy: n > 0 ? netPnl.div(n) : null,
+    expectancy: n > 0 ? grossWin.minus(grossLoss).div(n) : null,
     avgR: rCount > 0 ? Number(rSum.div(rCount).toFixed(2)) : null,
     bestTrade: best ?? D(0),
     worstTrade: worst ?? D(0),

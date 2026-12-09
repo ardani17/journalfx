@@ -29,6 +29,7 @@ it("preserves payloads and describes the currency, account and date scope of eac
   ]) {
     const response = await request(query);
     expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
     expect(await response.json()).toEqual({ ok: true, data: {
       core: { netPnl }, strategies: [{ netPnl: "10" }],
       meta: {
@@ -52,6 +53,7 @@ it("preserves payloads and describes the currency, account and date scope of eac
 
 it.each(["from=", "from=2026-02-30", "to=tomorrow", "to=0000-01-01", "from=2026-11-02&to=2026-11-01",
   "from=2026-11-01&to=2026-11-01T07:00:00%2B07:00",
+  "from=0001-01-01T00:00:00%2B01:00", "to=9999-12-31T23:59:59-01:00",
 ])("rejects invalid or empty date ranges before queries: %s", async (bounds) => {
   expect((await request(`?accountId=cent&${bounds}`)).status).toBe(400);
   expect(getAccount).not.toHaveBeenCalled();
