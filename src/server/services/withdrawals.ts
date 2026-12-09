@@ -339,7 +339,7 @@ export async function completeWithdrawal(
     const debit = usdToTradingAmount(current.amountUSD, source.currency).neg();
     const brokerMatch = {
       userId, accountId: source.id, type: "WITHDRAWAL" as const, amount: debit, currency: source.currency,
-      mt5DealId: { not: null }, reversals: { none: {} },
+      reversals: { none: {} },
       withdrawal: { userId, status: "COMPLETED" as const, receivedAmount: null },
     };
     const importedDebit = input.mt5DealId ? await tx.accountTransaction.findFirst({
@@ -348,7 +348,7 @@ export async function completeWithdrawal(
     }) : null;
     if (input.mt5DealId && !importedDebit?.withdrawalId) throw new ApiError(409, "Penarikan MT5 tidak cocok atau sudah direkonsiliasi.");
     if (input.mt5DealId === undefined && await tx.accountTransaction.findFirst({ where: brokerMatch, select: { id: true } })) {
-      throw new ApiError(409, "Ada debit MT5 dengan nominal sama. Pilih catatan yang cocok atau konfirmasi bahwa ini penarikan berbeda.");
+      throw new ApiError(409, "Ada debit penarikan dengan nominal sama. Pilih deal MT5 yang cocok (tautkan ulang dulu jika perlu), atau konfirmasi bahwa ini penarikan berbeda.");
     }
     if (!importedDebit) {
       const cash = await tx.accountTransaction.aggregate({ where: { userId, accountId: source.id }, _sum: { amount: true } });

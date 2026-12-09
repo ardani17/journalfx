@@ -49,6 +49,13 @@ start the new app and register the shared bot. Users reconnect through Settings.
 An older app requires a compatible database restore if rolled back after this
 migration. Leave the shared bot disconnected until the restore is complete.
 
+For the MT5 reconciliation upgrade, back up the database and drain old application
+instances before building `AccountTransaction_mt5_match_idx`. The index build
+blocks writes to the ledger table until it finishes. Avoid mixed old and new
+withdrawal writers: the old writer does not check imported debits when completing
+a request. After reconciling receipts, use a forward fix or a compatible backup
+for rollback instead of starting the old writer against the upgraded database.
+
 ## Schema overview (v0.1.0 target)
 
 Core domains and their tables (full definition in `prisma/schema.prisma`):

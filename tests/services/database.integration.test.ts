@@ -506,7 +506,14 @@ describe.skipIf(process.env.RUN_DB_TESTS !== "1")("PostgreSQL financial integrat
     const bytes = readFileSync(new URL("../fixtures/mt5-usc-cashflows.xlsx", import.meta.url));
     const original = manual ? await createManualTransaction(f.userId, { accountId: cent.id, type: "WITHDRAWAL", amount: 1000 }) : null;
     await importStatement(f.userId, cent.id, bytes);
-    if (original) await importStatement(f.userId, cent.id, bytes, undefined, [{ dealId: "920003", ledgerId: original.id }]);
+    if (original) {
+      const decision = [{ dealId: "920003", ledgerId: original.id }];
+      await importStatement(f.userId, cent.id, bytes, undefined, decision);
+      await unlinkMt5Cashflow(f.userId, original.id, "920003");
+      await expect(completeWithdrawal(f.userId, pending.id, { fxRate: 18_000, receivedAmount: 180_000 }))
+        .rejects.toMatchObject({ status: 409 });
+      await importStatement(f.userId, cent.id, bytes, undefined, decision);
+    }
     const debit = await prisma.accountTransaction.findUniqueOrThrow({
       where: { accountId_mt5DealId: { accountId: cent.id, mt5DealId: "920003" } },
     });
